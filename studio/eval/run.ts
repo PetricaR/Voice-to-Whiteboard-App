@@ -6,7 +6,7 @@
  *   - stability: the share of existing nodes that a step was not supposed to
  *     touch and that kept their id, label, kind, technology, group and position.
  *
- *   npm run eval [-- --model gemini-3.8-live] [-- --only flowchart]
+ *   npm run eval [-- --model gemini-4-live] [-- --only flowchart]
  *
  * It runs in Node, so it uses the API key directly (server/apiKey.ts: the
  * environment, the macOS Keychain or .env.local); only the browser needs tokens.
@@ -23,6 +23,7 @@ import { DiagramStore } from '../src/engine/store';
 import { describeScene } from '../src/engine/summary';
 import type { Scene } from '../src/engine/types';
 import { LiveClient, type FunctionCall } from '../src/voice/liveClient';
+import { DEFAULT_SETTINGS } from '../src/voice/liveSetup';
 import { SCENARIOS, type Scenario, type Step } from './scenarios';
 
 const arg = (name: string) => {
@@ -31,7 +32,7 @@ const arg = (name: string) => {
 };
 
 const apiKey = readApiKey(fileURLToPath(new URL('..', import.meta.url)));
-const model = arg('model') ?? process.env.STUDIO_MODEL ?? 'gemini-3.8-live';
+const model = arg('model') ?? process.env.STUDIO_MODEL ?? DEFAULT_SETTINGS.model;
 const only = arg('only');
 const QUIET_MS = 2500;
 /** Silence that ends a step even when the model never closed its turn after the last tool result. */

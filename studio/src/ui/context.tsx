@@ -1,5 +1,7 @@
 import { createContext, useContext, useSyncExternalStore } from 'react';
 import type { VoiceAgent, VoiceSnapshot } from '../agent/session';
+import type { OpenImplementRequest } from './ImplementDialog';
+import type { OpenGithubSyncRequest } from './projects/GitHubSyncDialog';
 import type { DiagramStore } from '../engine/store';
 import type { Workspace } from '../engine/workspace';
 import type { ProjectMeta, ProjectPatch, ProjectSources, ProjectStore } from '../projects/projectStore';
@@ -34,6 +36,8 @@ export interface Studio {
   notify: (message: string, action?: { label: string; run: () => void }) => void;
   openSettings: () => void;
   openDataSources: (tab?: 'bigquery' | 'files') => void;
+  openImplement: (opts?: OpenImplementRequest) => void;
+  openGithubSync: (opts?: OpenGithubSyncRequest) => void;
   /** Starts or stops the voice session. */
   toggleVoice: () => void;
   /** Whether the studio server requires sign-in, and who is signed in. */

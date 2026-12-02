@@ -1,0 +1,161 @@
+{
+  "format": "voice-diagram-studio",
+  "version": 1,
+  "scene": {
+    "version": 2,
+    "type": "architecture",
+    "direction": "LR",
+    "title": "Enterprise RAG & Document Processing",
+    "nodes": [
+      {
+        "id": "user",
+        "label": "Enterprise Users",
+        "kind": "user",
+        "x": -80,
+        "y": -40,
+        "w": 160,
+        "h": 88
+      },
+      {
+        "id": "app",
+        "label": "RAG Assistant API",
+        "kind": "service",
+        "x": 200,
+        "y": -32,
+        "w": 208,
+        "h": 72,
+        "tech": "Cloud Run",
+        "provider": "gcp",
+        "group": "vpc"
+      },
+      {
+        "id": "gemini",
+        "label": "LLM Grounding",
+        "kind": "ai",
+        "x": 504,
+        "y": -32,
+        "w": 208,
+        "h": 72,
+        "tech": "Gemini on Vertex AI",
+        "provider": "gcp",
+        "group": "gcp"
+      },
+      {
+        "id": "alloydb",
+        "label": "Vector Store",
+        "kind": "database",
+        "x": 224,
+        "y": 192,
+        "w": 208,
+        "h": 72,
+        "tech": "AlloyDB (pgvector)",
+        "provider": "gcp",
+        "group": "vpc"
+      },
+      {
+        "id": "gcs",
+        "label": "Raw Documents",
+        "kind": "storage",
+        "x": 224,
+        "y": 448,
+        "w": 208,
+        "h": 72,
+        "tech": "Cloud Storage",
+        "provider": "gcp",
+        "group": "gcp"
+      },
+      {
+        "id": "docai",
+        "label": "Document Parser",
+        "kind": "ai",
+        "x": 224,
+        "y": 320,
+        "w": 208,
+        "h": 72,
+        "tech": "Document AI",
+        "provider": "gcp",
+        "group": "gcp"
+      }
+    ],
+    "edges": [
+      {
+        "id": "user->app",
+        "from": "user",
+        "to": "app",
+        "label": "HTTPS"
+      },
+      {
+        "id": "app->alloydb",
+        "from": "app",
+        "to": "alloydb",
+        "label": "vector search"
+      },
+      {
+        "id": "app->gemini",
+        "from": "app",
+        "to": "gemini",
+        "label": "grounded prompt"
+      },
+      {
+        "id": "gcs->docai",
+        "from": "gcs",
+        "to": "docai",
+        "label": "PDFs",
+        "style": "dashed"
+      },
+      {
+        "id": "docai->alloydb",
+        "from": "docai",
+        "to": "alloydb",
+        "label": "embeddings",
+        "style": "dashed"
+      }
+    ],
+    "groups": [
+      {
+        "id": "gcp",
+        "label": "Google Cloud",
+        "kind": "region"
+      },
+      {
+        "id": "vpc",
+        "label": "Application & Data VPC",
+        "kind": "vpc",
+        "parent": "gcp"
+      }
+    ],
+    "blocks": [
+      {
+        "id": "overview",
+        "kind": "text",
+        "x": 808,
+        "y": -128,
+        "w": 400,
+        "h": 872,
+        "title": "Architecture Overview & System Topology",
+        "text": "This production **Enterprise RAG & Document Processing** architecture isolates private vector retrieval inside a dedicated Google Cloud VPC while grounding Gemini responses strictly in parsed enterprise documents.\n\n{{diagram | Enterprise RAG & Document Processing — Full System Architecture}}\n\n## Quality goals\n- **Availability:** 99.9% monthly SLO for the RAG Assistant API (_Assumption_)\n- **P95 grounded query latency:** < 2.5 s including AlloyDB ScaNN vector search + Gemini generation (_Assumption_)\n- **Isolation:** Zero public IP on AlloyDB; uniform bucket-level access + enforced public access prevention on Cloud Storage; least-privilege dedicated service account.\n\n## Topology and trust boundaries\n- **Compute & Data VPC:** `RAG Assistant API` (Cloud Run v2) attaches directly to the private app subnet (`PRIVATE_RANGES_ONLY`) to reach `Vector Store` (AlloyDB for PostgreSQL) over Private Service Access.\n- **Managed Google APIs:** `LLM Grounding` (Gemini on Vertex AI), `Document Parser` (Document AI), and `Raw Documents` (Cloud Storage) are invoked over Private Google Access using Workload/Service Account OIDC credentials."
+      },
+      {
+        "id": "lld_vector_store",
+        "kind": "text",
+        "x": 808,
+        "y": 776,
+        "w": 400,
+        "h": 720,
+        "title": "Low-Level Design — AlloyDB pgvector & ScaNN Retrieval",
+        "text": "{{diagram: app, alloydb, docai, gcs | Ingestion & Vector Retrieval Subsystem}}\n\n## Low-Level Design\n- Enable `vector` and `alloydb_scann` extensions in AlloyDB (`scann.enable_index_scan = on` configured via Terraform `database_flags`).\n- Partition or filter every vector lookup by `tenant_id` using Row-Level Security (`USING` and `WITH CHECK`) and transaction-scoped `SET LOCAL app.tenant_id` so connection pooling never leaks cross-tenant context.\n- Store document chunk SHA-256 hashes with a `UNIQUE (tenant_id, doc_id, chunk_index)` constraint for idempotent Document AI re-ingestion.\n\n> [!WARNING] Never use session-level `SET` for tenant context behind connection pooling; always bind `SET LOCAL` inside an explicit transaction block.\n\n## Implementation Guidelines\nSee `app/schema.sql` for the complete AlloyDB DDL, ScaNN cosine index, and RLS policies."
+      },
+      {
+        "id": "rollout",
+        "kind": "text",
+        "x": 808,
+        "y": 1528,
+        "w": 400,
+        "h": 312,
+        "title": "Rollout & Verification Checklist",
+        "text": "1. **Stage 1 — Static & Plan Validation:** Run `make tf-fmt && make tf-validate`, then `PROJECT_ID=<sandbox> make tf-plan` and review every resource diff.\n2. **Stage 2 — Apply & Schema Bootstrap:** After human approval of `infra/tfplan`, run `make tf-apply` and apply `app/schema.sql` to AlloyDB.\n3. **Stage 3 — Image Build & Smoke Verification:** Run `make build`, update `container_image`, and execute `make verify` to confirm authenticated `/healthz` returns HTTP 200 and unauthenticated access returns HTTP 401/403."
+      }
+    ],
+    "subtitle": "Gen AI Technical Blueprint · Cloud Foundation Fabric + Terraform Google Modules + Agents CLI"
+  }
+}

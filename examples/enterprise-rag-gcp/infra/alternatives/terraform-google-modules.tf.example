@@ -1,0 +1,36 @@
+# Official Terraform Registry Modules (terraform-google-modules / GoogleCloudPlatform)
+# Drop-in registry module alternatives for components detected on the whiteboard.
+
+module "vpc" {
+  source       = "terraform-google-modules/network/google"
+  version      = "~> 10.0"
+  project_id   = var.project_id
+  network_name = "${var.name_prefix}-${var.environment}-vpc"
+  subnets = [{
+    subnet_name           = "${var.name_prefix}-${var.environment}-app"
+    subnet_ip             = "10.10.0.0/20"
+    subnet_region         = var.region
+    subnet_private_access = "true"
+  }]
+}
+
+# RAG Assistant API (Cloud Run) — https://registry.terraform.io/modules/GoogleCloudPlatform/cloud-run/google/latest
+module "app" {
+  source     = "GoogleCloudPlatform/cloud-run/google//modules/v2"
+  project_id = var.project_id
+  # Configure inputs per https://registry.terraform.io/modules/GoogleCloudPlatform/cloud-run/google/latest
+}
+
+# Vector Store (AlloyDB (pgvector)) — https://registry.terraform.io/modules/GoogleCloudPlatform/alloy-db/google/latest
+module "alloydb" {
+  source     = "GoogleCloudPlatform/alloy-db/google"
+  project_id = var.project_id
+  # Configure inputs per https://registry.terraform.io/modules/GoogleCloudPlatform/alloy-db/google/latest
+}
+
+# Raw Documents (Cloud Storage) — https://registry.terraform.io/modules/terraform-google-modules/cloud-storage/google/latest
+module "gcs" {
+  source     = "terraform-google-modules/cloud-storage/google"
+  project_id = var.project_id
+  # Configure inputs per https://registry.terraform.io/modules/terraform-google-modules/cloud-storage/google/latest
+}

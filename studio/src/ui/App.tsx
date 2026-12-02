@@ -3,6 +3,8 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useS
 import { VoiceAgent } from '../agent/session';
 import { setProjectScope, setScopeHooks } from '../data/projectScope';
 import { invalidateDataSourcesCache, syncSampleTables, type QueryExecutionResult } from '../data/sqlEngine';
+import type { OpenImplementRequest } from './ImplementDialog';
+import type { OpenGithubSyncRequest } from './projects/GitHubSyncDialog';
 import { Workspace, type SavedWorkspace } from '../engine/workspace';
 import { projectUrl } from '../projects/boot';
 import type { ProjectLock } from '../projects/projectLock';
@@ -36,6 +38,8 @@ const DashboardView = lazy(() => import('./dashboard/DashboardView').then((m) =>
 const DeckView = lazy(() => import('./deck/DeckView').then((m) => ({ default: m.DeckView })));
 const DocView = lazy(() => import('./DocView').then((m) => ({ default: m.DocView })));
 const DataSourceModal = lazy(() => import('./dashboard/DataSourceModal').then((m) => ({ default: m.DataSourceModal })));
+const ImplementDialog = lazy(() => import('./ImplementDialog').then((m) => ({ default: m.ImplementDialog })));
+const GitHubSyncDialog = lazy(() => import('./projects/GitHubSyncDialog').then((m) => ({ default: m.GitHubSyncDialog })));
 /** True from the first time `value` is: a dialog is loaded when first opened and then stays mounted to animate out. */
 function useOnceTrue(value: boolean): boolean {
   const seen = useRef(false);
@@ -134,6 +138,20 @@ export function App({
     setDataModalTab(tab);
     setDataModalOpen(true);
   }, []);
+  const [implementOpen, setImplementOpen] = useState(false);
+  const implementUsed = useOnceTrue(implementOpen);
+  const [implementInitialOpts, setImplementInitialOpts] = useState<OpenImplementRequest | null>(null);
+  const openImplement = useCallback((opts?: OpenImplementRequest) => {
+    setImplementInitialOpts(opts ? { ...opts } : null);
+    setImplementOpen(true);
+  }, []);
+  const [githubOpen, setGithubOpen] = useState(false);
+  const githubUsed = useOnceTrue(githubOpen);
+  const [githubInitialRepo, setGithubInitialRepo] = useState<string | undefined>(undefined);
+  const openGithubSync = useCallback((opts?: OpenGithubSyncRequest) => {
+    setGithubInitialRepo(opts?.repo);
+    setGithubOpen(true);
+  }, []);
   const [prefs, setPrefs] = useState<UiPrefs>(loadPrefs);
   // Bumped by "/" to focus the request field of the dock
   const [focusRequest, setFocusRequest] = useState(0);
@@ -182,11 +200,13 @@ export function App({
         setDeckCommand({ id: Date.now() + Math.random(), action, slide });
       },
       getDashboardResults: () => dashboardResultsRef.current,
+      openImplement,
+      openGithubSync,
     };
     return () => {
       agent.studio = undefined;
     };
-  }, [agent, workspace]);
+  }, [agent, workspace, openImplement, openGithubSync]);
 
   useEffect(() => applyTheme(settings.seedColor, settings.themeMode), [settings.seedColor, settings.themeMode]);
 
@@ -305,7 +325,14 @@ export function App({
     projectRef.current = next;
     setProject(next);
     // The data layer follows at once, so the next query already sees the change
-    setProjectScope({ projectId, name: next.name, brief: next.brief, sources: next.sources });
+    setProjectScope({
+      projectId,
+      name: next.name,
+      brief: next.brief,
+      sources: next.sources,
+      buildSpec: next.buildSpec,
+      github: next.github,
+    });
     if (JSON.stringify(before.sources) !== JSON.stringify(next.sources)) {
       invalidateDataSourcesCache();
       await syncSampleTables();
@@ -413,8 +440,12 @@ export function App({
   }, [agent, notify, refreshLiveKey]);
 
   const setSettings = useCallback((s: Settings) => {
-    const restart = agent.active && (s.model !== settingsRef.current.model ||
-      s.voice !== settingsRef.current.voice || s.silenceDurationMs !== settingsRef.current.silenceDurationMs);
+    const restart = agent.active && (
+      s.model !== settingsRef.current.model ||
+      s.voice !== settingsRef.current.voice ||
+      s.thinkingLevel !== settingsRef.current.thinkingLevel ||
+      s.silenceDurationMs !== settingsRef.current.silenceDurationMs
+    );
     setSettingsState(s);
     saveSettings(s);
     if (restart) {
@@ -458,8 +489,10 @@ export function App({
     workspace, store, agent, settings, setSettings, liveKey, googleClientId: server.googleClientId, refreshLiveKey, notify, toggleVoice,
     openSettings: () => setSettingsOpen(true),
     openDataSources,
+    openImplement,
+    openGithubSync,
     auth, requestSignIn, signOut, ensureCanTalk,
-  }), [project, projects, updateProject, goToProject, editSources, requireSampleData, workspace, store, agent, settings, setSettings, liveKey, server.googleClientId, refreshLiveKey, notify, toggleVoice, openDataSources, auth, requestSignIn, signOut, ensureCanTalk]);
+  }), [project, projects, updateProject, goToProject, editSources, requireSampleData, workspace, store, agent, settings, setSettings, liveKey, server.googleClientId, refreshLiveKey, notify, toggleVoice, openDataSources, openImplement, openGithubSync, auth, requestSignIn, signOut, ensureCanTalk]);
 
   const togglePanel = useCallback(() => updatePrefs({ panelOpen: !prefs.panelOpen }), [prefs.panelOpen, updatePrefs]);
   const appRef = useRef<HTMLDivElement>(null);
@@ -543,6 +576,27 @@ export function App({
           <Suspense fallback={null}>
             {dataModalUsed && (
               <DataSourceModal open={dataModalOpen} initialTab={dataModalTab} onClose={() => setDataModalOpen(false)} />
+            )}
+            {implementUsed && (
+              <ImplementDialog
+                open={implementOpen}
+                initialOptions={implementInitialOpts}
+                onClose={() => setImplementOpen(false)}
+              />
+            )}
+            {githubUsed && (
+              <GitHubSyncDialog
+                open={githubOpen}
+                initialRepo={githubInitialRepo}
+                project={project}
+                projects={projects}
+                workspace={workspace}
+                onSynced={async (github) => {
+                  await updateProject({ github });
+                  notify(`Synced project to ${github.repo}`);
+                }}
+                onClose={() => setGithubOpen(false)}
+              />
             )}
           </Suspense>
           <SignInDialog open={signInOpen} onClose={closeSignIn} />

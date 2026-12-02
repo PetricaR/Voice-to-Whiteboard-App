@@ -656,6 +656,79 @@ export const TOOL_DECLARATIONS = [
     }, ['query']),
   },
   {
+    name: 'audit_data_for_architecture',
+    description: 'Data-first architecture assessment: inspects ALL datasets attached to this project (uploaded CSV/Parquet/JSON files, ' +
+      'BigQuery datasets, local tables) plus optional live GCP project infrastructure, then reports (1) what data you ALREADY have, ' +
+      '(2) what data, PII protection, quality checks, or streaming feeds are MISSING for the user’s goal, and (3) the recommended Google ' +
+      'Cloud architecture. Set draw_diagram: true to immediately draw the tailored architecture and Data Inventory / Gaps chapters.',
+    behavior: 'NON_BLOCKING',
+    parameters: obj({
+      goal: str('What the user wants to build with their data (e.g. "customer RAG assistant", "real-time fraud alerts", "executive NL2SQL warehouse").'),
+      project_id: str('Optional GCP project ID to also scan existing live GCP infrastructure so existing services are reused.'),
+      draw_diagram: bool('When true, draws the data-driven GCP architecture and writes the Data Inventory & Missing Data Gaps chapters on the page.'),
+      new_page: bool('With draw_diagram: draw on a new page tab instead of replacing the current diagram.'),
+    }, ['goal']),
+  },
+  {
+    name: 'inspect_gcp_inventory',
+    description: 'Read-only scan of existing live Google Cloud infrastructure in a GCP project (VPCs, Cloud Run, Cloud SQL, AlloyDB, ' +
+      'Cloud Storage buckets, Pub/Sub topics, Secret Manager, BigQuery) via Cloud Asset Inventory / gcloud so architectures reuse ' +
+      'what already exists instead of duplicating resources.',
+    behavior: 'NON_BLOCKING',
+    parameters: obj({
+      project_id: str('Target GCP project ID to inspect (read-only).'),
+    }, ['project_id']),
+  },
+  {
+    name: 'run_setup_wizard',
+    description: 'Opens the visual 6-step GCP Setup Wizard and automatically orchestrates all safe non-mutating setup stages in strict ' +
+      'discovery-first order: 1) GCP Project & Auth → 2) Data & Live Infra Discovery → 3) Architecture & Docs (auto-draws from Step 2 ' +
+      'if canvas is blank) → 4) Offline Terraform & App Validation → 5) Read-Only terraform plan diff → 6) Live Cloud Audit Logs stream, ' +
+      'pausing cleanly at human approval gates before creating a GCP project or applying Terraform.',
+    behavior: 'NON_BLOCKING',
+    parameters: obj({
+      project_id: str('Optional target GCP project ID (existing or new sandbox ID).'),
+      region: str('Optional GCP region (e.g. "europe-west4" or "us-central1").'),
+      environment: enumOf(['dev', 'staging', 'prod'], 'Target environment (default "dev").'),
+      iac_style: enumOf(['native', 'fabric', 'registry'], 'Terraform style: "native", "fabric" (Cloud Foundation Fabric), or "registry" (terraform-google-modules).'),
+      goal: str('Optional architecture goal used in Step 2 Data & Infra Discovery to tailor the Step 3 architecture.'),
+      auto_run: bool('When true (default), immediately runs Steps 1–6 safe automated setup live with streaming logs.'),
+    }, []),
+  },
+  {
+    name: 'prepare_implementation',
+    description: 'Compiles the active whiteboard architecture diagram and its documentation into a safe, reviewable ' +
+      'Google Cloud implementation bundle combining Cloud Foundation Fabric, Terraform Google Modules, and Google ' +
+      'Agents CLI (agent-starter-pack). Opens the Implementation Bundle dialog with Terraform HCL, least-privilege IAM, ' +
+      'app scaffold, CI workflow, and AGENT_PROMPT.md ready to download. Never runs live GCP mutations.',
+    behavior: 'NON_BLOCKING',
+    parameters: obj({
+      project_id: str('Optional target GCP sandbox project ID (e.g. "my-rag-dev").'),
+      region: str('Optional GCP region (e.g. "us-central1" or "europe-west4").'),
+      environment: enumOf(['dev', 'staging', 'prod'], 'Target deployment environment (default "dev").'),
+      iac_style: enumOf(['native', 'fabric', 'registry'], 'Terraform style: "native" (standalone Google provider), "fabric" (Cloud Foundation Fabric modules), or "registry" (terraform-google-modules).'),
+      include_agent_scaffold: bool('Whether to include the Google Agents CLI / ADK Python scaffold (auto-detected for AI diagrams).'),
+    }, []),
+  },
+  {
+    name: 'get_project_build_plan',
+    description: 'Returns the project’s structured Product & Engineering Build Plan (productName, objective, targetUsers, architectureSummary, ' +
+      'modules with deliverables, techStack, dataModels, milestones, guardrails), its connected GitHub repository link, and its loaded ' +
+      'dataset tables so you deeply understand what needs to be built for this project.',
+    behavior: 'NON_BLOCKING',
+    parameters: obj({}, []),
+  },
+  {
+    name: 'sync_github_repo',
+    description: 'Opens the GitHub Repository Sync dialog so the user can auto-create a new GitHub repository or sync this project ' +
+      '(tailored README.md, AGENT_PROMPT.md, spec/PROJECT_BUILD_SPEC.md, docs, SQL queries, deck outline, CSV datasets, Terraform/app scaffold, ' +
+      'and .studio/project.json) to an existing repository such as https://github.com/owner/repo.',
+    behavior: 'NON_BLOCKING',
+    parameters: obj({
+      repo: str('Optional target GitHub repository URL, "owner/repo", or new repository slug (e.g. "https://github.com/PetricaR/stage-proof" or "stage-proof").'),
+    }, []),
+  },
+  {
     name: 'undo',
     description: 'Undoes the last change(s) on the canvas.',
     behavior: 'NON_BLOCKING',

@@ -229,3 +229,18 @@ dist/
 *.local
 studio/eval/results/
 studio/e2e/screens/
+.agents/skills/modern-web-guidance/*
+
+# Terraform local state, plugins & plans (never commit live state or tfvars)
+**/.terraform/
+.terraform/
+.studio-workspaces/
+studio/.studio-workspaces/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+tfplan
+*.tfplan
+.terraform.lock.hcl
+

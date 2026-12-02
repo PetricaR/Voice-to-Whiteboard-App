@@ -3,7 +3,7 @@
  * to switch to a recent project (here or in a new tab), make a new one,
  * rename this one, or see them all.
  */
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { projectUrl } from '../../projects/boot';
 import { lockedProjects } from '../../projects/projectLock';
 import type { ProjectMeta } from '../../projects/projectStore';
@@ -12,14 +12,18 @@ import { usePopoverMenu } from '../domTransitions';
 import { ProjectDialog } from './ProjectDialogs';
 import { exportProject, projectSummary, requestPersistentStorage } from './projectActions';
 
+const ResearchImportDialog = lazy(() =>
+  import('./ResearchImportDialog').then((m) => ({ default: m.ResearchImportDialog })),
+);
+
 const RECENT = 6;
 
 export function ProjectSwitcher() {
-  const { project, projects, updateProject, goToProject, notify } = useStudio();
+  const { project, projects, updateProject, goToProject, openGithubSync, notify } = useStudio();
   const [menu, setMenu] = useState(false);
   const [recent, setRecent] = useState<ProjectMeta[]>([]);
   const [openElsewhere, setOpenElsewhere] = useState<Set<string>>(new Set());
-  const [dialog, setDialog] = useState<'new' | 'rename' | null>(null);
+  const [dialog, setDialog] = useState<'new' | 'rename' | 'research' | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   usePopoverMenu({ open: menu, onOpenChange: setMenu, menuRef, triggerRef, placement: 'bottom-start' });
@@ -97,8 +101,18 @@ export function ProjectSwitcher() {
             <button type="button" role="menuitem" onClick={() => { setMenu(false); setDialog('new'); }}>
               <Icon name="add" size={20} /><span>New project…</span>
             </button>
+            <button type="button" role="menuitem" onClick={() => { setMenu(false); setDialog('research'); }}>
+              <Icon name="document_scanner" size={20} /><span>From Deep Research (.md)…<small>Upload or paste Markdown to extract insights &amp; build a project</small></span>
+            </button>
             <button type="button" role="menuitem" onClick={() => { setMenu(false); setDialog('rename'); }}>
               <Icon name="edit" size={20} /><span>Rename project…</span>
+            </button>
+            <button type="button" role="menuitem" onClick={() => { setMenu(false); openGithubSync(); }}>
+              <Icon name="cloud_sync" size={20} />
+              <span>
+                GitHub repository sync…
+                <small>{project.github ? `Linked to ${project.github.repo}` : 'Create or connect a GitHub repo'}</small>
+              </span>
             </button>
             <button type="button" role="menuitem" onClick={() => {
               setMenu(false);
@@ -133,6 +147,21 @@ export function ProjectSwitcher() {
         onSubmit={({ name, brief }) => updateProject({ name, brief })}
         onClose={() => setDialog(null)}
       />
+      {dialog === 'research' && (
+        <Suspense fallback={null}>
+          <ResearchImportDialog
+            open={dialog === 'research'}
+            onBuilt={async (result) => {
+              if (projects == null) return;
+              const p = await projects.createProject(result.project);
+              requestPersistentStorage();
+              setDialog(null);
+              goToProject(p.id);
+            }}
+            onClose={() => setDialog(null)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

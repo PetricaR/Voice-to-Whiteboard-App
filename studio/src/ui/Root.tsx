@@ -43,7 +43,14 @@ function localStorageOrNull(): Storage | null {
 async function loadOwned(store: ProjectStore, project: ProjectMeta, lock: ProjectLock): Promise<Boot> {
   const id = project.id;
   setProjectScope(
-    { projectId: id, name: project.name, brief: project.brief, sources: project.sources },
+    {
+      projectId: id,
+      name: project.name,
+      brief: project.brief,
+      sources: project.sources,
+      ...(project.buildSpec ? { buildSpec: project.buildSpec } : {}),
+      ...(project.github ? { github: project.github } : {}),
+    },
     {
       saveTable: (t) => store.putTable({ ...t, projectId: id }),
       removeTable: (name) => store.deleteTable(id, name),

@@ -4,8 +4,15 @@ import type { KeyStatus } from '../voice/liveToken';
 import { Icon, IconButton, useStudio } from './context';
 import { closeTopLayerElement, useDialogLightDismiss } from './domTransitions';
 import type { IconName } from './icons';
-import { LIVE_MODELS, VOICES, type Settings } from './settings';
+import { LIVE_MODELS, THINKING_LEVELS, VOICES, supportsThinkingLevel, type Settings } from './settings';
 import { SEED_COLORS, type ThemeMode } from './theme';
+
+const THINKING_LABELS: Record<string, string> = {
+  MINIMAL: 'Minimal (fastest)',
+  LOW: 'Low (balanced)',
+  MEDIUM: 'Medium (deeper reasoning)',
+  HIGH: 'High (most thorough)',
+};
 
 const SEED_NAMES: Record<string, string> = {
   '#3367d6': 'Blue',
@@ -123,7 +130,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
             <datalist id="live-models">
               {LIVE_MODELS.map((m) => <option key={m} value={m} />)}
             </datalist>
-            <small id="settings-live-model-hint">Models with “thinking” reason more before they edit, but answer slower.</small>
+            <small id="settings-live-model-hint">Gemini 4 Live and “thinking” models support adjustable thinking depth below.</small>
           </div>
           <div className="field-grid">
             <label className="field">
@@ -133,14 +140,26 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
               </select>
             </label>
             <label className="field">
-              <span>Pause before answering: {(draft.silenceDurationMs / 1000).toFixed(1)} s</span>
-              <input
-                type="range" min={300} max={1500} step={100}
-                value={draft.silenceDurationMs}
-                onChange={(e) => set('silenceDurationMs', Number(e.target.value))}
-              />
+              <span>Thinking level</span>
+              <select
+                value={draft.thinkingLevel}
+                disabled={!supportsThinkingLevel(draft.model)}
+                onChange={(e) => set('thinkingLevel', e.target.value)}
+              >
+                {THINKING_LEVELS.map((lvl) => (
+                  <option key={lvl} value={lvl}>{THINKING_LABELS[lvl] ?? lvl}</option>
+                ))}
+              </select>
             </label>
           </div>
+          <label className="field">
+            <span>Pause before answering: {(draft.silenceDurationMs / 1000).toFixed(1)} s</span>
+            <input
+              type="range" min={300} max={1500} step={100}
+              value={draft.silenceDurationMs}
+              onChange={(e) => set('silenceDurationMs', Number(e.target.value))}
+            />
+          </label>
         </section>
 
         <section className="dialog-section">

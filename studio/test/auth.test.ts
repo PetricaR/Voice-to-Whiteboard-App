@@ -217,7 +217,7 @@ describe('token API with sign-in required', () => {
     });
   }
 
-  const askToken = (cookie?: string) => call('POST', '/api/live/token', { body: { model: 'gemini-3.8-live' }, cookie });
+  const askToken = (cookie?: string) => call('POST', '/api/live/token', { body: { model: 'gemini-4-live' }, cookie });
 
   async function signIn(claims: Record<string, unknown> = {}) {
     const r = await call('POST', '/api/auth/google', { body: { credential: await googleToken(claims) } });

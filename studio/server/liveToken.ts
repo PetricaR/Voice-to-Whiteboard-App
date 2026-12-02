@@ -25,7 +25,18 @@ import type * as LiveConfig from '../src/agent/liveConfig.ts';
 import { AuthError, type Auth } from './auth.ts';
 import { BqCatalogError, BqCatalogStore } from './bigqueryCatalog.ts';
 import { executeServerConnectorQuery, listConfiguredConnectors, type DataConnectorEnv } from './dataConnectors.ts';
+import {
+  fetchGcpAuditLogs,
+  getGcpBootstrapInfo,
+  InfraRunnerError,
+  scanGcpInventory,
+  streamInfraAction,
+  type InfraAction,
+  type WorkspaceFileInput,
+} from './gcpInfraRunner.ts';
 import { GoogleDocsMcpError, GoogleDocsMcpService, type GoogleDocsMcpEnv } from './googleDocsMcp.ts';
+import { GithubSyncError, GithubSyncService } from './githubSync.ts';
+import { extractResearchBlueprint, ResearchExtractError, validateResearchRequest } from './researchExtractor.ts';
 import type { SqlParamValue } from './sqlGuard.ts';
 import type { Usage } from './usage.ts';
 
@@ -41,6 +52,9 @@ const MAX_BODY_BYTES = 2048;
 /** A Google ID token is 1–2 KB. */
 const MAX_SIGN_IN_BYTES = 8192;
 const MAX_DATA_QUERY_BYTES = 32_768;
+const MAX_INFRA_BUNDLE_BYTES = 512_000;
+/** Research .docx extraction payload (text + tables + base64 embedded visual charts/diagrams). */
+const MAX_RESEARCH_BODY_BYTES = 18 * 1024 * 1024;
 const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
 
 export class TokenError extends Error {
@@ -116,6 +130,8 @@ export interface LiveTokenOptions {
   loadConfig: () => Promise<AgentConfig>;
   /** Models tokens may be issued for (default: LIVE_MODELS). */
   models?: readonly string[];
+  /** Models used for /api/research/extract (default: gemini-3.8-flash → gemini-2.5-flash). */
+  researchModels?: readonly string[];
   /** Host names allowed besides loopback, e.g. the domain of a deployment (or a ".run.app" suffix). */
   allowedHosts?: readonly string[];
   /**
@@ -143,6 +159,7 @@ export interface LiveTokenOptions {
   docsRoot?: string;
   docsEnv?: GoogleDocsMcpEnv;
   docsMcp?: GoogleDocsMcpService;
+  githubSync?: GithubSyncService;
   fetch?: typeof fetch;
   log?: (message: string) => void;
   now?: () => number;
@@ -169,6 +186,11 @@ export function liveTokenMiddleware(o: LiveTokenOptions) {
     fetch: o.fetch,
     log,
     now,
+  });
+  const githubSync = o.githubSync ?? new GithubSyncService({
+    root: o.docsRoot,
+    fetch: o.fetch,
+    log,
   });
 
   const NOT_CONFIGURED = { error: 'auth-not-configured', message: 'Sign-in is not set up on this studio server yet, so voice is off.' };
@@ -600,6 +622,228 @@ export function liveTokenMiddleware(o: LiveTokenOptions) {
     }
   }
 
+  async function handleGcpInfra(req: IncomingMessage, res: ServerResponse, path: string) {
+    if (Boolean(process.env.K_SERVICE)) {
+      return send(res, 403, {
+        error: 'local-only',
+        message: 'Live local Terraform/gcloud execution is disabled on multi-tenant Cloud Run deployments. Download the ZIP bundle and run locally.',
+      });
+    }
+    if (o.requireSignIn) {
+      if (!o.auth || !o.usage) return send(res, 503, NOT_CONFIGURED);
+      const user = await o.auth.userOf(req);
+      if (!user) return send(res, 401, { error: 'signed-out', message: 'Sign in with Google to inspect GCP infrastructure.' });
+      if (!o.usage.isOwner(user)) {
+        return send(res, 403, { error: 'owner-only', message: 'Only a studio owner can run GCP infrastructure inspection or Terraform checks.' });
+      }
+    }
+
+    const runnerRoot = o.docsRoot ?? process.cwd();
+    const queryStr = (req.url ?? '').split('?')[1] ?? '';
+    const params = new URLSearchParams(queryStr);
+
+    try {
+      if (path === '/api/gcp/bootstrap-info') {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          return send(res, 405, { error: 'method', message: 'Use GET.' }, { Allow: 'GET, HEAD' });
+        }
+        const info = await getGcpBootstrapInfo();
+        return send(res, 200, info);
+      }
+
+      if (path === '/api/gcp/inventory') {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          return send(res, 405, { error: 'method', message: 'Use GET.' }, { Allow: 'GET, HEAD' });
+        }
+        const projectId = params.get('project_id')?.trim() ?? '';
+        if (!projectId) return send(res, 400, { error: 'bad-request', message: 'Missing project_id query parameter.' });
+        const result = await scanGcpInventory(projectId);
+        return send(res, 200, { projectId, ...result });
+      }
+
+      if (path === '/api/gcp/audit-logs') {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          return send(res, 405, { error: 'method', message: 'Use GET.' }, { Allow: 'GET, HEAD' });
+        }
+        const projectId = params.get('project_id')?.trim() ?? '';
+        if (!projectId) return send(res, 400, { error: 'bad-request', message: 'Missing project_id query parameter.' });
+        const limit = Number(params.get('limit') ?? 25);
+        const entries = await fetchGcpAuditLogs(projectId, Number.isFinite(limit) ? limit : 25);
+        return send(res, 200, { projectId, entries });
+      }
+
+      if (path === '/api/gcp/run') {
+        if (req.method !== 'POST') {
+          return send(res, 405, { error: 'method', message: 'Use POST.' }, { Allow: 'POST' });
+        }
+        const body = await readJson(req, res, MAX_INFRA_BUNDLE_BYTES);
+        if (body === undefined) return;
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          return send(res, 400, { error: 'bad-request', message: 'Expected a JSON object.' });
+        }
+        const raw = body as {
+          action?: unknown;
+          projectId?: unknown;
+          region?: unknown;
+          environment?: unknown;
+          slug?: unknown;
+          files?: unknown;
+          confirmProjectId?: unknown;
+          billingAccountId?: unknown;
+          createStateBucket?: unknown;
+          projectDisplayName?: unknown;
+        };
+        const action = String(raw.action ?? '') as InfraAction;
+        if (!['preflight', 'inventory', 'validate', 'plan', 'audit_logs', 'apply', 'auto_prepare', 'bootstrap_project'].includes(action)) {
+          return send(res, 400, { error: 'bad-request', message: `Unsupported action "${action}".` });
+        }
+        await streamInfraAction(res, {
+          root: runnerRoot,
+          action,
+          projectId: String(raw.projectId ?? ''),
+          region: String(raw.region ?? 'us-central1'),
+          environment: String(raw.environment ?? 'dev'),
+          slug: String(raw.slug ?? 'whiteboard-app'),
+          files: Array.isArray(raw.files) ? (raw.files as WorkspaceFileInput[]) : undefined,
+          confirmProjectId: typeof raw.confirmProjectId === 'string' ? raw.confirmProjectId : undefined,
+          billingAccountId: typeof raw.billingAccountId === 'string' ? raw.billingAccountId : undefined,
+          createStateBucket: raw.createStateBucket === true,
+          projectDisplayName: typeof raw.projectDisplayName === 'string' ? raw.projectDisplayName : undefined,
+        });
+        return;
+      }
+
+      return send(res, 404, { error: 'not-found', message: 'Not found.' });
+    } catch (e) {
+      if (res.headersSent) {
+        if (!res.writableEnded) res.end();
+        return;
+      }
+      if (e instanceof InfraRunnerError) {
+        return send(res, e.status, { error: e.code, message: e.message });
+      }
+      return send(res, 502, {
+        error: 'gcp-infra-error',
+        message: e instanceof Error ? e.message : String(e),
+      });
+    }
+  }
+
+  async function handleResearch(req: IncomingMessage, res: ServerResponse, path: string) {
+    if (path !== '/api/research/extract') {
+      return send(res, 404, { error: 'not-found', message: 'Not found.' });
+    }
+    if (req.method !== 'POST') {
+      return send(res, 405, { error: 'method', message: 'Use POST.' }, { Allow: 'POST' });
+    }
+    if (o.requireSignIn) {
+      if (!o.auth || !o.usage) return send(res, 503, NOT_CONFIGURED);
+      const user = await o.auth.userOf(req);
+      if (!user) return send(res, 401, { error: 'signed-out', message: 'Sign in with Google to extract insights from a research document.' });
+    }
+    if (!admit(req, res, 'research-extract', 'Too many research extractions; wait a moment.')) return;
+
+    const apiKey = o.getApiKey();
+    if (!apiKey) {
+      return send(res, 503, { error: 'no-key', message: 'No Gemini API key on the studio server. Run ./studio.sh key in a terminal, then try again.' });
+    }
+
+    const body = await readJson(req, res, MAX_RESEARCH_BODY_BYTES);
+    if (body === undefined) return;
+
+    try {
+      const validated = validateResearchRequest(body);
+      const result = await extractResearchBlueprint(validated, {
+        apiKey,
+        models: o.researchModels,
+        fetch: o.fetch,
+        log,
+      });
+      return send(res, 200, result);
+    } catch (e) {
+      if (e instanceof ResearchExtractError) {
+        if (e.code === 'key-rejected') o.onKeyRejected?.();
+        log(`[research-extract] ${e.message}`);
+        return send(res, e.status, { error: e.code, message: e.message });
+      }
+      log(`[research-extract] ${e instanceof Error ? e.message : String(e)}`);
+      return send(res, 502, {
+        error: 'upstream',
+        message: e instanceof Error ? e.message.replaceAll(apiKey, '[key]') : 'Research extraction failed.',
+      });
+    }
+  }
+
+  async function handleGithub(req: IncomingMessage, res: ServerResponse, path: string) {
+    if (o.requireSignIn) {
+      if (!o.auth || !o.usage) return send(res, 503, NOT_CONFIGURED);
+      const user = await o.auth.userOf(req);
+      if (!user) return send(res, 401, { error: 'signed-out', message: 'Sign in with Google to use GitHub repository sync.' });
+      if (!o.usage.isOwner(user)) {
+        return send(res, 403, { error: 'owner-only', message: 'Only a studio owner can create or sync GitHub repositories.' });
+      }
+    }
+
+    const queryStr = (req.url ?? '').split('?')[1] ?? '';
+    const params = new URLSearchParams(queryStr);
+
+    try {
+      if (path === '/api/github/status') {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          return send(res, 405, { error: 'method', message: 'Use GET.' }, { Allow: 'GET, HEAD' });
+        }
+        return send(res, 200, await githubSync.status());
+      }
+
+      if (path === '/api/github/repo') {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          return send(res, 405, { error: 'method', message: 'Use GET.' }, { Allow: 'GET, HEAD' });
+        }
+        const repo = params.get('repo')?.trim() ?? '';
+        if (!repo) return send(res, 400, { error: 'bad-request', message: 'Missing "repo" query parameter.' });
+        return send(res, 200, await githubSync.checkRepo(repo));
+      }
+
+      if (path === '/api/github/sync') {
+        if (req.method !== 'POST') {
+          return send(res, 405, { error: 'method', message: 'Use POST.' }, { Allow: 'POST' });
+        }
+        if (!admit(req, res, 'github-sync', 'Too many GitHub sync requests; wait a moment.')) return;
+        const body = await readJson(req, res, MAX_RESEARCH_BODY_BYTES);
+        if (body === undefined) return;
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          return send(res, 400, { error: 'bad-request', message: 'Expected a JSON GitHub sync payload.' });
+        }
+        const raw = body as Record<string, unknown>;
+        if (typeof raw.repo !== 'string' || !raw.repo.trim()) {
+          return send(res, 400, { error: 'bad-request', message: '"repo" is required (e.g. "owner/repo" or "https://github.com/owner/repo").' });
+        }
+        const result = await githubSync.syncProject({
+          repo: raw.repo,
+          createIfMissing: raw.createIfMissing !== false,
+          visibility: raw.visibility === 'public' ? 'public' : 'private',
+          description: typeof raw.description === 'string' ? raw.description : undefined,
+          branch: typeof raw.branch === 'string' ? raw.branch : undefined,
+          commitMessage: typeof raw.commitMessage === 'string' ? raw.commitMessage : undefined,
+          files: raw.files as any,
+        });
+        return send(res, 200, result);
+      }
+
+      return send(res, 404, { error: 'not-found', message: 'Not found.' });
+    } catch (e) {
+      if (e instanceof GithubSyncError) {
+        log(`[github-sync] ${e.message}`);
+        return send(res, e.status, { error: e.code, message: e.message });
+      }
+      log(`[github-sync] ${e instanceof Error ? e.message : String(e)}`);
+      return send(res, 502, {
+        error: 'github-error',
+        message: e instanceof Error ? e.message : 'GitHub sync failed.',
+      });
+    }
+  }
+
   async function handle(req: IncomingMessage, res: ServerResponse, path: string) {
     const denied = checkRequestOrigin(req, hosts);
     if (denied) return send(res, 403, { error: 'forbidden', message: denied });
@@ -617,6 +861,9 @@ export function liveTokenMiddleware(o: LiveTokenOptions) {
     if (path === '/api/auth/delete-account') return deleteAccount(req, res);
     if (path.startsWith('/api/data/')) return handleData(req, res, path);
     if (path.startsWith('/api/docs/')) return handleDocs(req, res, path);
+    if (path.startsWith('/api/gcp/')) return handleGcpInfra(req, res, path);
+    if (path.startsWith('/api/research/')) return handleResearch(req, res, path);
+    if (path.startsWith('/api/github/')) return handleGithub(req, res, path);
 
     if (path !== '/api/live/token') return send(res, 404, { error: 'not-found', message: 'Not found.' });
     if (req.method !== 'POST') return send(res, 405, { error: 'method', message: 'Use POST.' }, { Allow: 'POST' });
@@ -670,7 +917,10 @@ export function liveTokenMiddleware(o: LiveTokenOptions) {
       !path.startsWith('/api/live/') &&
       !path.startsWith('/api/auth/') &&
       !path.startsWith('/api/data/') &&
-      !path.startsWith('/api/docs/')
+      !path.startsWith('/api/docs/') &&
+      !path.startsWith('/api/gcp/') &&
+      !path.startsWith('/api/research/') &&
+      !path.startsWith('/api/github/')
     ) {
       next();
       return;

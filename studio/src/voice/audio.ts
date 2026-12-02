@@ -6,9 +6,25 @@
 
 const WORKLET = `
 class Capture extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.buf = new Float32Array(1024);
+    this.len = 0;
+  }
   process(inputs) {
     const ch = inputs[0] && inputs[0][0];
-    if (ch) this.port.postMessage(ch.slice(0));
+    if (!ch) return true;
+    let offset = 0;
+    while (offset < ch.length) {
+      const take = Math.min(this.buf.length - this.len, ch.length - offset);
+      this.buf.set(ch.subarray(offset, offset + take), this.len);
+      this.len += take;
+      offset += take;
+      if (this.len === this.buf.length) {
+        this.port.postMessage(this.buf.slice(0));
+        this.len = 0;
+      }
+    }
     return true;
   }
 }
@@ -16,6 +32,49 @@ registerProcessor('capture', Capture);
 `;
 
 export const INPUT_RATE = 16000;
+/** 1024 samples of 16 kHz mono 16-bit PCM = 64 ms (~15.6 WebSocket frames/sec). */
+export const INPUT_CHUNK_SAMPLES = 1024;
+export const INPUT_CHUNK_BYTES = INPUT_CHUNK_SAMPLES * 2;
+
+/**
+ * Buffers small resampled PCM frames into fixed-size chunks (default 64 ms)
+ * so the browser sends ~16 WebSocket frames/sec instead of ~375.
+ */
+export class PcmChunker {
+  private buf: Uint8Array;
+  private len = 0;
+
+  constructor(private readonly chunkBytes = INPUT_CHUNK_BYTES) {
+    this.buf = new Uint8Array(chunkBytes);
+  }
+
+  /** Appends PCM bytes and calls `emit` for every full chunk. */
+  push(pcm: Uint8Array, emit: (chunk: Uint8Array) => void) {
+    let offset = 0;
+    while (offset < pcm.length) {
+      const take = Math.min(this.chunkBytes - this.len, pcm.length - offset);
+      this.buf.set(pcm.subarray(offset, offset + take), this.len);
+      this.len += take;
+      offset += take;
+      if (this.len === this.chunkBytes) {
+        emit(this.buf.slice(0));
+        this.len = 0;
+      }
+    }
+  }
+
+  /** Emits any partial trailing PCM bytes (e.g. right before sending audioStreamEnd). */
+  flush(emit: (chunk: Uint8Array) => void) {
+    if (this.len > 0) {
+      emit(this.buf.slice(0, this.len));
+      this.len = 0;
+    }
+  }
+
+  reset() {
+    this.len = 0;
+  }
+}
 
 export interface AudioCallbacks {
   onPcm: (pcm: Uint8Array) => void;
@@ -31,6 +90,7 @@ export class AudioIO {
   private node: AudioWorkletNode | null = null;
   private source: MediaStreamAudioSourceNode | null = null;
   private carry: Float32Array | null = null;
+  private chunker = new PcmChunker();
   private playing: AudioBufferSourceNode[] = [];
   private playTime = 0;
   private lastLevel = 0;
@@ -84,9 +144,12 @@ export class AudioIO {
       this.node = new AudioWorkletNode(this.ctx, 'capture');
       const rate = this.ctx.sampleRate;
       this.node.port.onmessage = (e: MessageEvent<Float32Array>) => {
-        if (this.muted) return;
+        if (this.muted) {
+          this.chunker.reset();
+          return;
+        }
         this.level(e.data);
-        this.cb.onPcm(this.resample(e.data, rate));
+        this.chunker.push(this.resample(e.data, rate), this.cb.onPcm);
       };
       this.source.connect(this.node);
     } finally {
@@ -94,7 +157,9 @@ export class AudioIO {
     }
   }
 
-  stopMic() {
+  stopMic(flush = true) {
+    if (flush && !this.muted) this.chunker.flush(this.cb.onPcm);
+    this.chunker.reset();
     this.node?.port.close();
     try {
       this.source?.disconnect();
@@ -111,7 +176,7 @@ export class AudioIO {
   }
 
   stop() {
-    this.stopMic();
+    this.stopMic(false);
     this.stopPlayback();
     this.ctx?.close().catch(() => undefined);
     this.ctx = null;

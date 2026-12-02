@@ -58,6 +58,15 @@ function chapterBadge(block: DBlock, chapter: BookChapter): { label: string; ico
   if (id === 'runbook' || title.includes('runbook')) {
     return { label: 'Operations Runbook', icon: 'build', tone: 'orange' };
   }
+  if (id === 'executive_insights' || title.includes('executive insights')) {
+    return { label: 'Executive Insights', icon: 'lightbulb', tone: 'purple' };
+  }
+  if (id === 'build_spec' || title.includes('build plan')) {
+    return { label: 'Build Plan', icon: 'build', tone: 'blue' };
+  }
+  if (id === 'citations' || title.includes('works cited') || title.includes('lucrări citate')) {
+    return { label: 'Research Sources', icon: 'library_books', tone: 'green' };
+  }
   if (id === 'references' || id === 'sources' || title.includes('official google') || title.includes('reference')) {
     return { label: 'Official Google Docs', icon: 'library_books', tone: 'green' };
   }
@@ -179,7 +188,7 @@ function mcpPillMeta(status: GoogleDocsMcpStatus | null): { tone: 'ready' | 'war
 }
 
 function EmptyBook({ onAdd, mcpStatus }: { onAdd: (kind: 'text' | 'table') => void; mcpStatus: GoogleDocsMcpStatus | null }) {
-  const { store, agent, ensureCanTalk, toggleVoice, openSettings } = useStudio();
+  const { store, agent, ensureCanTalk, toggleVoice, openSettings, openImplement } = useStudio();
   const canDocument = hasDiagram(store.scene);
   const mcp = mcpPillMeta(mcpStatus);
   const sendDocRequest = (prompt: string) => {
@@ -235,6 +244,9 @@ function EmptyBook({ onAdd, mcpStatus }: { onAdd: (kind: 'text' | 'table') => vo
             <button type="button" className="tonal-btn" onClick={() => sendDocRequest(BRIEF_DOC_REQUEST)}>
               <Icon name="description" size={18} /> Brief summary
             </button>
+            <button type="button" className="tonal-btn" onClick={() => openImplement()}>
+              <Icon name="rocket_launch" size={18} /> Implement (Terraform)
+            </button>
           </>
         )}
         <button type="button" className={canDocument ? 'tonal-btn' : 'filled-btn'} onClick={toggleVoice}>
@@ -248,7 +260,7 @@ function EmptyBook({ onAdd, mcpStatus }: { onAdd: (kind: 'text' | 'table') => vo
 }
 
 export function DocView() {
-  const { workspace, store, agent, notify, openSettings } = useStudio();
+  const { workspace, store, agent, notify, openSettings, openImplement } = useStudio();
   useWorkspaceRevision(workspace);
   const page = workspace.active;
   const scene = store.scene;
@@ -691,6 +703,17 @@ export function DocView() {
               <Icon name="article" size={14} />
               <span>Print</span>
             </button>
+            {diagramExists && (
+              <button
+                type="button"
+                className="doc-util-btn"
+                onClick={() => openImplement()}
+                title="Generate Terraform, GCP reference mapping & AI coding agent bundle (.zip)"
+              >
+                <Icon name="rocket_launch" size={14} />
+                <span>Implement</span>
+              </button>
+            )}
           </div>
           <div className="doc-progress-track" aria-hidden="true">
             <div className="doc-progress-bar" style={{ transform: `scaleX(${progress.toFixed(4)})` }} />

@@ -1,0 +1,5 @@
+project_id          = "enterprise-rag-sandbox-dev"
+region              = "europe-west4"
+environment         = "dev"
+name_prefix         = "enterprise-rag-documen"
+deletion_protection = false

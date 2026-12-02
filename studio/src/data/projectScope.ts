@@ -9,13 +9,15 @@
  * This keeps the work on the project; it is not a security boundary (the
  * server trusts the signed-in user as it always did).
  */
-import type { ProjectSources } from '../projects/projectStore';
+import type { ProjectBuildSpec, ProjectGithubLink, ProjectSources } from '../projects/projectStore';
 
 export interface ProjectScope {
   projectId: string;
   name: string;
   brief: string;
   sources: ProjectSources;
+  buildSpec?: ProjectBuildSpec;
+  github?: ProjectGithubLink;
 }
 
 export interface PersistedTable {

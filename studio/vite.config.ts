@@ -13,6 +13,10 @@ export default defineConfig({
     // loopback also keeps the token API off the network
     host: '127.0.0.1',
     port: 5173,
+    watch: {
+      // Terraform init/plan writes providers and tfplan inside .studio-workspaces/
+      ignored: ['**/.studio-workspaces/**'],
+    },
   },
   preview: {
     host: '127.0.0.1',

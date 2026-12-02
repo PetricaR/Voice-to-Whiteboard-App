@@ -1,0 +1,51 @@
+# Machine-readable deployment contract for AI coding agents
+architecture:
+  title: "Enterprise RAG & Document Processing"
+  slug: "enterprise-rag-documen"
+  components: 6
+  connections: 5
+  groups: 2
+
+target:
+  cloud: gcp
+  project_id: "enterprise-rag-sandbox-dev"
+  region: "europe-west4"
+  environment: "dev"
+  iac_style: "native"
+
+guardrails:
+  auto_apply_terraform: false
+  require_human_plan_approval: true
+  deletion_protection: false
+  max_cloud_run_instances: 5
+  uniform_bucket_level_access: true
+  private_database_ip_only: true
+
+required_apis:
+  - aiplatform.googleapis.com
+  - alloydb.googleapis.com
+  - artifactregistry.googleapis.com
+  - cloudbuild.googleapis.com
+  - cloudtrace.googleapis.com
+  - compute.googleapis.com
+  - documentai.googleapis.com
+  - iam.googleapis.com
+  - logging.googleapis.com
+  - monitoring.googleapis.com
+  - run.googleapis.com
+  - secretmanager.googleapis.com
+  - servicenetworking.googleapis.com
+  - storage.googleapis.com
+
+service_accounts:
+  - id: app-sa
+    workload: "RAG Assistant API"
+    roles:
+      - roles/logging.logWriter
+      - roles/monitoring.metricWriter
+      - roles/cloudtrace.agent
+      - roles/alloydb.client
+      - roles/aiplatform.user
+      - roles/secretmanager.secretAccessor
+      - roles/storage.objectUser
+      - roles/documentai.apiUser

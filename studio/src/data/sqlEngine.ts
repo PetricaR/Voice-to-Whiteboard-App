@@ -283,6 +283,11 @@ function seedSampleTables(db: Database) {
   }
 }
 
+export async function createIsolatedDatabase(): Promise<Database> {
+  const SQL = await loadSqlJsRuntime();
+  return new SQL.Database();
+}
+
 export async function getLocalDatabase(): Promise<Database> {
   if (dbInstance) return dbInstance;
   if (initPromise) return initPromise;

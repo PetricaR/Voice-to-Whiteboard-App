@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-A **voice-first Live Data Dashboard, Presentation Deck & Architecture Studio** powered by the **Gemini Live API** (`gemini-3.8-live` / `gemini-2.5-flash-native-audio`): speak or type natural-language requests to query live SQL datasets into interactive dashboards, turn them into board-ready slide decks, map cloud architectures, and write structured documentation.
+A **voice-first Live Data Dashboard, Presentation Deck & Architecture Studio** powered by the **Gemini Live API** (`gemini-4-live` / `gemini-2.5-flash-native-audio`): speak or type natural-language requests to query live SQL datasets into interactive dashboards, turn them into board-ready slide decks, map cloud architectures, and write structured documentation.
 
 Every request is a **deterministic, incremental edit** of your active workspace—never a destructive full redraw or black-box video hallucination.
 
@@ -30,6 +30,12 @@ Every request is a **deterministic, incremental edit** of your active workspace�
    - Incremental graph editing (`create_diagram`, `edit_diagram`, `tidy_layout`) with neighbor-aware node placement, official Google Cloud SVG icons, 101 Gen AI technical blueprints, and draw.io (`.drawio`) / PNG / SVG export.
    - Publication-grade **Docs** reference guide (`write_text`, `write_table`) with inline full & subsystem-focused vector architecture embeds (`{{diagram}}`), Low-Level Design → Implementation Guidelines code blocks, typed callouts, ADRs, clickable official citations, standalone HTML (`.html`) and Mermaid-enabled Markdown (`.md`) exports.
    - **Official Google Developer Knowledge MCP (`https://developerknowledge.googleapis.com/mcp`)**: server-side Streamable HTTP MCP client (`studio/server/googleDocsMcp.ts`) exposing `search_google_docs`, `get_google_docs`, and `answer_google_docs` so Gemini Live grounds every Google Cloud, Gemini/Vertex AI, Firebase, ADK, Genkit, Apigee, Android, Chrome, Flutter, and Go chapter strictly in the latest official Google documentation.
+
+4. **Deep Research to Studio Project (`From research (.md)`) & GitHub Repository Sync**
+   - **Upload Markdown (`.md`) or paste Markdown directly** from Gemini Deep Research / Google Docs (Google Docs Markdown exports with embedded base64 figures and `.docx` files are also supported seamlessly).
+   - **Multimodal Gemini Extraction & Product Build Plan (`/api/research/extract`)**: analyzes prose, structured tables, citations, and any embedded chart/infographic/diagram images on the server (`gemini-3.8-flash`), synthesizing both insights AND a structured **`ProjectBuildSpec`** (product objective, target users, architecture summary, core modules & deliverables, tech stack, data models, milestones, guardrails) so **Gemini Live** understands exactly what needs to be built for the project on every turn (`get_project_build_plan`).
+   - **End-to-End Verified Project Synthesis**: materializes extracted quantitative datasets into local SQLite-Wasm tables, validates and runs every Dashboard & Board SQL query, lays out architecture & ecosystem diagrams with ELK, builds a live-data-bound Executive Deck, and preserves the Product Build Plan, full report sections, and clickable Works Cited inside **Docs** (with an instant offline local import fallback when no key is configured).
+   - **GitHub Repository Auto-Creation & Atomic Multi-File Sync (`/api/github/*`)**: connect any project to an existing GitHub repository or enter a new repository name to **automatically create the GitHub repo** (private or public) and push a complete engineering bundle (`README.md`, `AGENT_PROMPT.md`, `spec/PROJECT_BUILD_SPEC.md`, `spec/architecture*.mmd`, `docs/DOCUMENTATION.md`, `dashboard/queries.sql`, `deck/deck-outline.md`, `data/*.csv`, Terraform `infra/*.tf` + `app/*`, and `.studio/project.json`) — either right during Deep Research import or anytime from the toolbar, project menu, Implement dialog, or Gemini Live (`sync_github_repo`). Uses server-side `GITHUB_TOKEN`/`GH_TOKEN` or local `gh auth login`; tokens never reach the browser.
 
 ---
 
@@ -66,6 +72,8 @@ Press **Space** (or click **Talk**) to speak, or press **`/`** to type (includin
 | *"Present it"* / *"Next slide"* / *"Download as PowerPoint"* / *"Put it in Google Slides"* | `control_deck` (`present` / `next` / `export_pptx` / `export_google_slides`) |
 | *"Draw our real-time BigQuery & Vertex AI architecture in a new tab"* | `create_diagram` (`new_page: true`) |
 | *"Document this architecture"* | `search_google_docs` + `get_google_docs` → `write_text` + `write_table` (official Google-grounded LLD & implementation guide in **Docs**) |
+| *"What are we building in this project?"* | `get_project_build_plan` (returns extracted product objective, modules, deliverables, stack, data models & guardrails) |
+| *"Create a GitHub repo and sync this project to PetricaR/stage-proof"* | `sync_github_repo` (opens GitHub Repository Sync to auto-create if new and push full project bundle) |
 
 ---
 

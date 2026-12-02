@@ -31,7 +31,7 @@ export function TopBar({
   togglePanel: () => void;
   dashboardResults?: Record<string, QueryExecutionResult | undefined>;
 }) {
-  const { workspace, store, notify, openSettings, openDataSources, googleClientId } = useStudio();
+  const { project, workspace, store, notify, openSettings, openDataSources, openImplement, openGithubSync, googleClientId } = useStudio();
   useStoreRevision(store);
   useWorkspaceRevision(workspace);
   const scene = store.scene;
@@ -135,6 +135,23 @@ export function TopBar({
         )}
         <IconButton icon="menu_book" label={docOpen ? 'Show the diagram' : chapters > 0 ? 'Documentation' : 'Write documentation'} selected={docOpen}
           onClick={() => workspace.showView(docOpen ? 'diagram' : 'doc')} />
+        <IconButton icon="rocket_launch" label="Data-first architecture, Terraform & live GCP logs"
+          onClick={() => openImplement()} />
+        {project.github ? (
+          <button
+            type="button"
+            className="tonal-btn topbar-github-btn"
+            onClick={() => openGithubSync()}
+            data-tooltip={`Linked to ${project.github.repo} — click to sync`}
+            aria-label={`Sync GitHub repository ${project.github.repo}`}
+          >
+            <Icon name="cloud_sync" size={17} />
+            <span className="topbar-github-label">{project.github.repo.split('/')[1] || project.github.repo}</span>
+          </button>
+        ) : (
+          <IconButton icon="cloud_sync" label="GitHub repository sync"
+            onClick={() => openGithubSync()} />
+        )}
         <IconButton icon="note_add" label="Add a chapter to the documentation" onClick={() => addChapter(workspace, store, 'text')} />
         <IconButton icon="table_chart" label="Add a table to the documentation" onClick={() => addChapter(workspace, store, 'table')} />
         <IconButton icon="database" label="BigQuery Catalog & Data Sources" onClick={() => openDataSources('bigquery')} />
@@ -203,6 +220,14 @@ export function TopBar({
                 <hr className="menu-divider" />
               </>
             )}
+            <button type="button" role="menuitem" onClick={() => { setMenu(false); openImplement(); }}>
+              <Icon name="rocket_launch" size={20} />
+              <span>Implement Architecture (.zip)<small>Data audit, Terraform, GCP references &amp; live logs</small></span>
+            </button>
+            <button type="button" role="menuitem" onClick={() => { setMenu(false); openGithubSync(); }}>
+              <Icon name="cloud_sync" size={20} />
+              <span>Sync to GitHub repository…<small>{project.github ? `Push latest changes to ${project.github.repo}` : 'Create a new repo or push to an existing one'}</small></span>
+            </button>
             <button type="button" role="menuitem" disabled={!hasDiagram(scene) && pages.every((p) => !hasDiagram(p))} onClick={() => { download(fileName(docName, 'drawio'), toDrawio(pages), 'application/xml'); setMenu(false); }}>
               <Icon name="account_tree" size={20} />
               <span>draw.io file{pages.length > 1 ? ` · ${pages.length} pages` : ''}<small>Open and fine-tune in draw.io</small></span>

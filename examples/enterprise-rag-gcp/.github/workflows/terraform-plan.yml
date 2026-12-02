@@ -1,0 +1,50 @@
+name: Terraform Validate & Plan
+
+on:
+  pull_request:
+    paths:
+      - "infra/**"
+      - "spec/**"
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: write
+
+jobs:
+  validate:
+    name: Offline Validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~1.14"
+      - name: Terraform Format Check
+        run: terraform -chdir=infra fmt -check -recursive
+      - name: Terraform Init (No Backend) & Validate
+        run: |
+          terraform -chdir=infra init -backend=false
+          terraform -chdir=infra validate
+
+  plan:
+    name: Sandbox Plan (Read-Only)
+    needs: validate
+    if: vars.GCP_WORKLOAD_IDENTITY_PROVIDER != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_TERRAFORM_PLAN_SA }}
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~1.14"
+      - name: Terraform Plan
+        run: |
+          terraform -chdir=infra init
+          terraform -chdir=infra plan -no-color \
+            -var="project_id=${{ vars.GCP_PROJECT_ID }}" \
+            -var="region=europe-west4" \
+            -var="environment=dev"

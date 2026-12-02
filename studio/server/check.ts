@@ -13,6 +13,7 @@ import { agentSetup } from '../src/agent/liveConfig';
 import { SYSTEM_INSTRUCTION } from '../src/agent/prompt';
 import { TOOL_DECLARATIONS } from '../src/agent/tools';
 import { LiveClient } from '../src/voice/liveClient';
+import { DEFAULT_SETTINGS } from '../src/voice/liveSetup';
 import { readApiKey } from './apiKey';
 import { createLiveToken, TokenError } from './liveToken';
 
@@ -21,7 +22,7 @@ const arg = (name: string) => {
   return i >= 0 ? process.argv[i + 1] : undefined;
 };
 
-const model = arg('model') ?? 'gemini-3.8-live';
+const model = arg('model') ?? DEFAULT_SETTINGS.model;
 const voice = 'Zephyr';
 const thinkingLevel = 'LOW';
 

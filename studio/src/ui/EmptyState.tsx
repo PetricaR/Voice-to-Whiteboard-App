@@ -1,8 +1,14 @@
+import { lazy, Suspense, useState } from 'react';
 import type { CreateDashboardRequest } from '../engine/dashboard';
 import { BLUEPRINTS, type Blueprint } from './blueprints';
 import { Icon, useStudio } from './context';
 import { STARTER_SAAS_DASHBOARD } from './dashboard/starterDashboard';
 import type { IconName } from './icons';
+import { requestPersistentStorage } from './projects/projectActions';
+
+const ResearchImportDialog = lazy(() =>
+  import('./projects/ResearchImportDialog').then((m) => ({ default: m.ResearchImportDialog })),
+);
 
 const ECOMMERCE_DASHBOARD: CreateDashboardRequest = {
   title: 'E-Commerce Funnel & Monthly GMV',
@@ -143,7 +149,8 @@ interface QuickStarter {
 }
 
 export function EmptyState() {
-  const { workspace, store, agent, liveKey, auth, toggleVoice, openDataSources, requireSampleData } = useStudio();
+  const { workspace, store, agent, liveKey, auth, toggleVoice, openDataSources, requireSampleData, projects, goToProject, notify } = useStudio();
+  const [researchOpen, setResearchOpen] = useState(false);
   const canAskGemini = liveKey === 'configured' && (!auth.required || (auth.configured && auth.account != null));
 
   const starters: QuickStarter[] = [
@@ -258,6 +265,9 @@ export function EmptyState() {
           <button type="button" className="tonal-btn" onClick={() => requireSampleData(`“${starters[3].title}”`, starters[3].runLocal)}>
             <Icon name="slideshow" size={18} /> Build a board deck
           </button>
+          <button type="button" className="tonal-btn" onClick={() => setResearchOpen(true)}>
+            <Icon name="document_scanner" size={18} /> From research (.md)
+          </button>
         </div>
         <div className="suggestions" role="group" aria-label="Dashboards, decks, and architecture blueprints">
           {starters.map((s) => (
@@ -280,6 +290,33 @@ export function EmptyState() {
           ))}
         </div>
       </div>
+      {researchOpen && (
+        <Suspense fallback={null}>
+          <ResearchImportDialog
+            open={researchOpen}
+            onBuilt={async (result) => {
+              if (projects != null) {
+                const p = await projects.createProject(result.project);
+                requestPersistentStorage();
+                setResearchOpen(false);
+                goToProject(p.id);
+                return;
+              }
+              // Fallback when browser storage is blocked: hydrate into the current unsaved tab
+              if (result.project.tables && result.project.tables.length > 0) {
+                const { restoreProjectTables } = await import('../data/sqlEngine');
+                await restoreProjectTables(result.project.tables);
+              }
+              const pages = result.project.workspace?.pages ?? [];
+              const added = pages.map((p) => workspace.addPage({ scene: p.scene, view: p.view, label: `Imported ${result.summary.projectName}` }));
+              if (added[0]) workspace.showView(pages[0]?.view ?? 'dashboard', { page: added[0].id });
+              setResearchOpen(false);
+              notify(`Built “${result.summary.projectName}” (${result.summary.tablesCount} tables, ${result.summary.widgetsCount} widgets, ${result.summary.slidesCount} slides).`);
+            }}
+            onClose={() => setResearchOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -16,7 +16,13 @@ interface ProjectFile {
   kind: typeof PROJECT_FILE_KIND;
   version: number;
   exportedAt: string;
-  project: { name: string; brief: string; sources: ProjectMeta['sources'] };
+  project: {
+    name: string;
+    brief: string;
+    sources: ProjectMeta['sources'];
+    buildSpec?: ProjectMeta['buildSpec'];
+    github?: ProjectMeta['github'];
+  };
   workspace: SavedWorkspace | null;
   tables: (Omit<NewTable, 'bytes'> & { bytes: string })[];
 }
@@ -42,7 +48,13 @@ export function projectToFile(meta: ProjectMeta, workspace: SavedWorkspace | nul
     kind: PROJECT_FILE_KIND,
     version: PROJECT_FILE_VERSION,
     exportedAt: new Date().toISOString(),
-    project: { name: meta.name, brief: meta.brief, sources: meta.sources },
+    project: {
+      name: meta.name,
+      brief: meta.brief,
+      sources: meta.sources,
+      ...(meta.buildSpec ? { buildSpec: meta.buildSpec } : {}),
+      ...(meta.github ? { github: meta.github } : {}),
+    },
     workspace,
     tables: tables.map(({ projectId: _drop, bytes, ...t }) => ({ ...t, bytes: bytesToBase64(bytes) })),
   };
@@ -83,6 +95,8 @@ export function projectFromFile(text: string, fileName = 'Imported project'): Ne
       sources: defaultSources(p.sources),
       workspace: parseSavedWorkspace(data.workspace),
       tables: parseTables(data.tables),
+      ...(p.buildSpec && typeof p.buildSpec === 'object' ? { buildSpec: p.buildSpec } : {}),
+      ...(p.github && typeof p.github === 'object' && typeof p.github.repo === 'string' ? { github: p.github } : {}),
     };
   }
   const scenes = pagesFromJson(text);

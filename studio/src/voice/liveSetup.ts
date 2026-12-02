@@ -5,15 +5,21 @@
  */
 
 export const LIVE_MODELS = [
+  'gemini-4-live',
   'gemini-3.8-live',
   'gemini-3.8-live-extended-thinking',
   'gemini-3.1-flash-live-preview',
   'gemini-2.5-flash-native-audio-preview-12-2025',
 ];
 
-export const VOICES = ['Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir', 'Aoede', 'Leda', 'Orus'];
+export const VOICES = ['Zephyr', 'Fola', 'Puck', 'Charon', 'Kore', 'Fenrir', 'Aoede', 'Leda', 'Orus'];
 
 export const THINKING_LEVELS = ['MINIMAL', 'LOW', 'MEDIUM', 'HIGH'];
+
+/** Gemini 4 Live and explicit "-thinking" models accept `thinkingConfig.thinkingLevel`. */
+export function supportsThinkingLevel(model: string): boolean {
+  return /thinking/i.test(model) || /^(?:models\/)?gemini-4(?:[.-]|$)/i.test(model.trim());
+}
 
 export interface VoiceSettings {
   model: string;
@@ -25,7 +31,7 @@ export interface VoiceSettings {
 }
 
 export const DEFAULT_SETTINGS: VoiceSettings = {
-  model: 'gemini-3.8-live',
+  model: 'gemini-4-live',
   voice: 'Zephyr',
   thinkingLevel: 'LOW',
   silenceDurationMs: 600,
@@ -34,7 +40,7 @@ export const DEFAULT_SETTINGS: VoiceSettings = {
 export interface LiveSessionOptions {
   model: string;
   voice?: string;
-  /** Only sent to models whose name contains "thinking". */
+  /** Sent to models that support thinking levels (Gemini 4 Live and "-thinking" models). */
   thinkingLevel?: string;
   silenceDurationMs?: number;
   systemInstruction?: string;
@@ -50,8 +56,7 @@ export function liveSetup(o: LiveSessionOptions, handle: string | null): Record<
       ...(o.voice ? { voiceConfig: { prebuiltVoiceConfig: { voiceName: o.voice } } } : {}),
     },
   };
-  // Only the extended thinking models accept a thinking level
-  if (o.thinkingLevel && /thinking/i.test(o.model)) {
+  if (o.thinkingLevel && supportsThinkingLevel(o.model)) {
     generationConfig.thinkingConfig = { thinkingLevel: o.thinkingLevel };
   }
   const setup: Record<string, unknown> = {

@@ -205,7 +205,7 @@ page.on('pageerror', (e) => errors.push(e.message));
 await page.route('**/api/live/status', (route) => route.fulfill({ json: { configured: true } }));
 await page.route('**/api/live/token', (route) => {
   const body = route.request().postDataJSON();
-  check(route.request().method() === 'POST' && body.model === 'gemini-3.8-live' && body.voice === 'Zephyr',
+  check(route.request().method() === 'POST' && body.model === 'gemini-4-live' && body.voice === 'Zephyr',
     `the page asks the server for a token for its model and voice (${JSON.stringify(body)})`);
   const token = `auth_tokens/test-${issued.length + 1}`;
   issued.push(token);

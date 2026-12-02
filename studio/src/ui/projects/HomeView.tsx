@@ -3,7 +3,7 @@
  * project (here or in a new tab), make, rename, duplicate, export, import or
  * delete one.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { projectUrl } from '../../projects/boot';
 import { projectFromFile } from '../../projects/projectFile';
 import { lockedProjects } from '../../projects/projectLock';
@@ -13,6 +13,10 @@ import { usePopoverMenu } from '../domTransitions';
 import { Snackbar, type Toast } from '../Snackbar';
 import { ConfirmDeleteDialog, ProjectDialog } from './ProjectDialogs';
 import { exportProject, projectSummary, requestPersistentStorage } from './projectActions';
+
+const ResearchImportDialog = lazy(() =>
+  import('./ResearchImportDialog').then((m) => ({ default: m.ResearchImportDialog })),
+);
 
 function formatMb(bytes: number): string {
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -52,6 +56,11 @@ function ProjectCard({
         {project.brief && <p>{project.brief}</p>}
         <span className="project-card-meta">
           {openElsewhere && <span className="project-card-badge">Open in a tab</span>}
+          {project.github?.repo && (
+            <span className="project-card-badge project-card-github-badge">
+              <Icon name="code" size={13} /> {project.github.repo.split('/')[1] || project.github.repo}
+            </span>
+          )}
           {projectSummary(project)}
         </span>
       </a>
@@ -97,6 +106,8 @@ export function HomeView({ store, notice }: { store: ProjectStore; notice?: stri
   const [openElsewhere, setOpenElsewhere] = useState<Set<string>>(new Set());
   const [usage, setUsage] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
+  const [researchOpen, setResearchOpen] = useState(false);
+  const [researchFile, setResearchFile] = useState<File | null>(null);
   const [renaming, setRenaming] = useState<ProjectMeta | null>(null);
   const [deleting, setDeleting] = useState<ProjectMeta | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -142,6 +153,9 @@ export function HomeView({ store, notice }: { store: ProjectStore; notice?: stri
         <div className="brand" aria-hidden="true"><Icon name="graphic_eq" size={22} /></div>
         <span className="home-product">Voice Whiteboard Studio</span>
         <div className="spacer" />
+        <button type="button" className="tonal-btn" onClick={() => { setResearchFile(null); setResearchOpen(true); }}>
+          <Icon name="document_scanner" size={18} /> From research (.md)
+        </button>
         <button type="button" className="tonal-btn" onClick={() => fileRef.current?.click()}>
           <Icon name="upload_file" size={18} /> Import
         </button>
@@ -151,15 +165,20 @@ export function HomeView({ store, notice }: { store: ProjectStore; notice?: stri
         <input
           ref={fileRef}
           type="file"
-          accept=".json,application/json"
+          accept=".json,application/json,.md,.markdown,.txt,text/markdown,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
           hidden
           onChange={async (e) => {
             const file = e.target.files?.[0];
             e.target.value = '';
             if (file == null) return;
+            if (/\.(md|markdown|txt|docx)$/i.test(file.name)) {
+              setResearchFile(file);
+              setResearchOpen(true);
+              return;
+            }
             const parsed = projectFromFile(await file.text(), file.name);
             if (parsed == null) {
-              notify('That file is not a studio project or studio file.');
+              notify('That file is not a studio project, studio file, or Markdown/research document.');
               return;
             }
             try {
@@ -188,9 +207,14 @@ export function HomeView({ store, notice }: { store: ProjectStore; notice?: stri
               <Icon name="folder_open" size={40} />
               <h2>No projects yet</h2>
               <p>Start one for each question you work on.</p>
-              <button type="button" className="filled-btn" onClick={() => setCreating(true)}>
-                <Icon name="add" size={18} /> New project
-              </button>
+              <div className="home-empty-actions">
+                <button type="button" className="filled-btn" onClick={() => setCreating(true)}>
+                  <Icon name="add" size={18} /> New project
+                </button>
+                <button type="button" className="tonal-btn" onClick={() => { setResearchFile(null); setResearchOpen(true); }}>
+                  <Icon name="document_scanner" size={18} /> From research (.md)
+                </button>
+              </div>
             </div>
           )}
 
@@ -234,6 +258,25 @@ export function HomeView({ store, notice }: { store: ProjectStore; notice?: stri
         onSubmit={create}
         onClose={() => setCreating(false)}
       />
+      {researchOpen && (
+        <Suspense fallback={null}>
+          <ResearchImportDialog
+            open={researchOpen}
+            initialFile={researchFile}
+            onBuilt={async (result) => {
+              const p = await store.createProject(result.project);
+              requestPersistentStorage();
+              setResearchOpen(false);
+              setResearchFile(null);
+              window.location.assign(projectUrl(p.id));
+            }}
+            onClose={() => {
+              setResearchOpen(false);
+              setResearchFile(null);
+            }}
+          />
+        </Suspense>
+      )}
       <ProjectDialog
         open={renaming != null}
         title="Rename project"

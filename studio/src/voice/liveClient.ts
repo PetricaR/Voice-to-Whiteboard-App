@@ -21,6 +21,8 @@ export const TOKEN_ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/' +
 /** Close codes of a dropped connection (network loss, a server restart), as opposed to a refusal. */
 const DROPPED = new Set([1006, 1011, 1012, 1013]);
 const MAX_RECONNECTS = 3;
+/** Drop stale mic frames if the socket send queue backs up past ~256 KB. */
+const MAX_AUDIO_BUFFERED_BYTES = 256 * 1024;
 
 export interface FunctionCall {
   id: string;
@@ -216,7 +218,7 @@ export class LiveClient {
 
   /** 16 kHz little-endian 16-bit mono PCM. */
   sendAudio(pcm: Uint8Array) {
-    if (this.ready && pcm.length > 0) {
+    if (this.ready && pcm.length > 0 && (this.ws?.bufferedAmount ?? 0) <= MAX_AUDIO_BUFFERED_BYTES) {
       this.send({ realtimeInput: { audio: { data: encodeBase64(pcm), mimeType: 'audio/pcm;rate=16000' } } });
     }
   }

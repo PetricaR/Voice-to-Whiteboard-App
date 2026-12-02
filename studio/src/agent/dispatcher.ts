@@ -6,6 +6,7 @@
  */
 import { bqApi } from '../data/bqCatalogClient';
 import { columnBrief, columnForModel, columnsMatching, pickColumns, summaryForModel } from '../data/dataProfile';
+import { gcpInfraApi, type GcpInfraClient } from '../data/gcpInfraClient';
 import { googleDocsApi, GoogleDocsClientError, type GoogleDocsClient } from '../data/googleDocsClient';
 import { attachSourceToProject, getProjectScope, isSourceAttached } from '../data/projectScope';
 import {
@@ -34,6 +35,8 @@ import {
   type EditDashboardRequest,
 } from '../engine/dashboard';
 import { deckQueries, type CreateDeckRequest, type EditDeckRequest } from '../engine/deck';
+import { auditDataForArchitecture, type GcpAssetSummary } from '../engine/dataArchitect';
+import { generateImplementationBundle, type IacStyle, type ImplementationOptions, type TargetEnvironment } from '../engine/implement';
 import { prepareDeckQueries, rerunDeckQueries, runDeckQueries } from './deckQueries';
 import type { BlockInput, CreateRequest, EditRequest, EditResult } from '../engine/ops';
 import { resolveRef } from '../engine/resolve';
@@ -58,12 +61,14 @@ export interface ViewController {
 export const DECK_ACTIONS = ['present', 'next', 'previous', 'go_to', 'exit', 'export_pptx', 'export_google_slides'] as const;
 export type DeckAction = (typeof DECK_ACTIONS)[number];
 
-/** Optional UI hooks for the Dashboard SQL Inspector and the Deck (presenting, exports). */
+/** Optional UI hooks for the Dashboard SQL Inspector, Deck (presenting, exports), and Implementation / Setup Wizard. */
 export interface StudioController {
   inspectWidget?(widgetId: string): void;
   /** `slide` is 0-based. */
   controlDeck?(action: DeckAction, slide?: number): void;
   getDashboardResults?(): Record<string, QueryExecutionResult | undefined>;
+  openImplement?(opts?: Partial<ImplementationOptions> & { tab?: 'wizard' | 'data' | 'files' | 'references' | 'readiness'; autoRun?: boolean; goal?: string }): void;
+  openGithubSync?(opts?: { repo?: string }): void;
 }
 
 export interface ToolContext {
@@ -78,6 +83,8 @@ export interface ToolContext {
   studio?: StudioController;
   /** Optional override for the Official Google Developer Knowledge MCP client (tests / evals). */
   googleDocs?: GoogleDocsClient;
+  /** Optional override for live GCP infrastructure discovery (tests / evals). */
+  gcpInfra?: GcpInfraClient;
 }
 
 export type ToolResponse = Record<string, unknown>;
@@ -150,7 +157,7 @@ function loadedDataLine(): string {
     (loaded.length > 6 ? ` +${loaded.length - 6} more` : '');
 }
 
-/** The project the work belongs to: its name, what it is about and the data it may use. */
+/** The project the work belongs to: its name, what it is about, its build plan, GitHub link, and data sources. */
 function projectLine(): string {
   const scope = getProjectScope();
   if (scope == null) return '';
@@ -160,7 +167,23 @@ function projectLine(): string {
     ...scope.sources.remote,
   ];
   const brief = scope.brief.trim() ? ` — ${scope.brief.trim().replace(/\s+/g, ' ')}` : '';
-  return `project: "${scope.name}"${brief}; its data sources: ${sources.join(', ')}`;
+  const lines = [`project: "${scope.name}"${brief}; its data sources: ${sources.join(', ')}`];
+  if (scope.buildSpec) {
+    const spec = scope.buildSpec;
+    const mods = spec.modules.slice(0, 6).map((m) => m.name).join(', ');
+    const stack = spec.techStack.slice(0, 6).join(', ');
+    const obj = spec.objective.replace(/\s+/g, ' ').trim().slice(0, 220);
+    lines.push(
+      `build plan: "${spec.productName}" — ${obj}` +
+      (mods ? `; modules: ${mods}` : '') +
+      (stack ? `; stack: ${stack}` : '') +
+      ' (call get_project_build_plan for full deliverables, data models, milestones & guardrails)',
+    );
+  }
+  if (scope.github) {
+    lines.push(`github repo: ${scope.github.repo} (${scope.github.url}, branch ${scope.github.branch})`);
+  }
+  return lines.join('\n');
 }
 
 function stateOf(ctx: ToolContext): string {
@@ -1204,6 +1227,209 @@ export async function handleToolCall(name: string, args: Record<string, unknown>
         default: view.fit();
       }
       return { ok: true, result: 'View changed.' };
+    }
+
+    case 'inspect_gcp_inventory': {
+      const projectId = str(a.project_id);
+      if (!projectId) {
+        return { ok: false, errors: ['inspect_gcp_inventory requires a project_id.'], diagram: stateOf(ctx) };
+      }
+      try {
+        const infra = ctx.gcpInfra ?? gcpInfraApi;
+        const result = await infra.inventory(projectId);
+        return {
+          ok: true,
+          project_id: result.projectId,
+          source: result.source,
+          ...(result.note ? { note: result.note } : {}),
+          asset_count: result.assets.length,
+          assets: result.assets.slice(0, 60),
+          result: `Scanned "${result.projectId}" (read-only, ${result.source}): found ${result.assets.length} live GCP resource(s).`,
+          diagram: stateOf(ctx),
+        };
+      } catch (e) {
+        return {
+          ok: false,
+          errors: [e instanceof Error ? e.message : String(e)],
+          diagram: stateOf(ctx),
+        };
+      }
+    }
+
+    case 'audit_data_for_architecture': {
+      const goal = str(a.goal) ?? 'Production Google Cloud architecture grounded in attached data';
+      const projectId = str(a.project_id);
+      const draw = a.draw_diagram === true;
+      const newPage = a.new_page === true;
+
+      const sources = await listAllDataSources();
+      const tables: TableSchemaInfo[] = [];
+      for (const s of sources) {
+        try {
+          const found = await inspectDataSchema({ source: s.id, profile: s.id === 'local' });
+          tables.push(...found.tables);
+        } catch {
+          // Skip unavailable source cleanly
+        }
+      }
+
+      let gcpInventory: GcpAssetSummary[] = [];
+      let inventoryWarning: string | undefined;
+      if (projectId) {
+        try {
+          const infra = ctx.gcpInfra ?? gcpInfraApi;
+          const inv = await infra.inventory(projectId);
+          gcpInventory = inv.assets;
+        } catch (e) {
+          inventoryWarning = e instanceof Error ? e.message : String(e);
+        }
+      }
+
+      const audit = auditDataForArchitecture({ tables, goal, gcpInventory });
+
+      if (draw) {
+        const targetStore = newPage && ws != null
+          ? ws.addPage({ title: audit.suggestedDiagram.title, label: 'Data-driven architecture', meta }).store
+          : storeOf(ctx);
+        const created = await targetStore.create(audit.suggestedDiagram, {
+          ...meta,
+          label: `Data-driven architecture (${audit.tableCount} tables)`,
+        });
+        if (!created.ok) {
+          return { ok: false, errors: created.errors, diagram: stateOf(ctx) };
+        }
+        ws?.showView('diagram');
+      }
+
+      return {
+        ok: true,
+        result: `Audited ${audit.tableCount} table(s) across ${audit.dataSourceCount} data source(s) (${audit.totalRows.toLocaleString()} total rows): found ${audit.gaps.length} gap(s) and recommended ${audit.recommendedServices.length} GCP services.${draw ? ' Drew the architecture and Data Inventory/Gaps chapters on the page.' : ''}`,
+        goal: audit.goal,
+        have_assets: audit.haveAssets,
+        existing_gcp_infra: audit.existingGcpInfra.slice(0, 40),
+        ...(inventoryWarning ? { inventory_warning: inventoryWarning } : {}),
+        missing_and_gaps: audit.gaps,
+        recommended_services: audit.recommendedServices,
+        diagram: stateOf(ctx),
+      };
+    }
+
+    case 'run_setup_wizard': {
+      const store = storeOf(ctx);
+      const scene = store.scene;
+      const goal = str(a.goal);
+      const envRaw = str(a.environment)?.toLowerCase();
+      const env: TargetEnvironment | undefined = envRaw === 'dev' || envRaw === 'staging' || envRaw === 'prod' ? envRaw : undefined;
+      const styleRaw = str(a.iac_style)?.toLowerCase();
+      const iacStyle: IacStyle | undefined = styleRaw === 'native' || styleRaw === 'fabric' || styleRaw === 'registry' ? styleRaw : undefined;
+      const opts: Partial<ImplementationOptions> = {};
+      const projectId = str(a.project_id);
+      const region = str(a.region);
+      if (projectId) opts.projectId = projectId;
+      if (region) opts.region = region;
+      if (env) opts.environment = env;
+      if (iacStyle) opts.iacStyle = iacStyle;
+
+      const bundle = generateImplementationBundle(scene, opts);
+      const autoRun = a.auto_run !== false;
+      ctx.studio?.openImplement?.({ ...bundle.options, tab: 'wizard', autoRun, ...(goal ? { goal } : {}) });
+      return {
+        ok: true,
+        result: `Opened the Step-by-Step GCP Setup Wizard${autoRun ? ' and started automated safe setup in order: 1) GCP Project & Auth → 2) Data & Live Infra Discovery → 3) Architecture & Docs → 4) Offline Terraform Validate → 5) Read-Only Plan → 6) Live Cloud Audit Logs' : ''}. Cloud-mutating steps (creating a project or applying Terraform) stay gated for human confirmation.`,
+        steps: [
+          '1. GCP Project & Auth',
+          '2. Data & Live Infra Discovery',
+          '3. Architecture & Docs',
+          '4. Validate Terraform & App',
+          '5. Read-Only Plan',
+          '6. Approve Apply & Live Logs',
+        ],
+        auto_run: autoRun,
+        target: bundle.options,
+        readiness: bundle.readiness,
+        diagram: stateOf(ctx),
+      };
+    }
+
+    case 'prepare_implementation': {
+      const scene = storeOf(ctx).scene;
+      if (scene.nodes.length === 0 && scene.groups.length === 0) {
+        return {
+          ok: false,
+          errors: ['Draw or load an architecture diagram first before generating an implementation bundle.'],
+          diagram: stateOf(ctx),
+        };
+      }
+      const envRaw = str(a.environment)?.toLowerCase();
+      const env: TargetEnvironment | undefined = envRaw === 'dev' || envRaw === 'staging' || envRaw === 'prod' ? envRaw : undefined;
+      const styleRaw = str(a.iac_style)?.toLowerCase();
+      const iacStyle: IacStyle | undefined = styleRaw === 'native' || styleRaw === 'fabric' || styleRaw === 'registry' ? styleRaw : undefined;
+      const opts: Partial<ImplementationOptions> = {};
+      const projectId = str(a.project_id);
+      const region = str(a.region);
+      if (projectId) opts.projectId = projectId;
+      if (region) opts.region = region;
+      if (env) opts.environment = env;
+      if (iacStyle) opts.iacStyle = iacStyle;
+      if (typeof a.include_agent_scaffold === 'boolean') opts.includeAgentScaffold = a.include_agent_scaffold;
+
+      const bundle = generateImplementationBundle(scene, opts);
+      ctx.studio?.openImplement?.(bundle.options);
+      return {
+        ok: true,
+        result: `Prepared ${bundle.files.length}-file implementation bundle for "${bundle.title}" (readiness ${bundle.readiness.score}%, ${bundle.apis.length} GCP APIs, ${bundle.serviceAccounts.length} least-privilege service accounts, style: ${bundle.options.iacStyle}).`,
+        readiness: bundle.readiness,
+        apis: bundle.apis,
+        service_accounts: bundle.serviceAccounts.map((sa) => ({ id: sa.accountId, workload: sa.label, roles: sa.roles.map((r) => r.role) })),
+        matched_references: bundle.mappings
+          .filter((m) => m.resourceKind !== 'actor' && m.resourceKind !== 'external')
+          .map((m) => ({
+            component: m.label,
+            tech: m.tech,
+            fabric: m.fabric?.label,
+            registry: m.registry?.label,
+            agents_cli: m.agentsCli?.label,
+          })),
+        files: bundle.files.map((f) => f.path),
+        diagram: stateOf(ctx),
+      };
+    }
+
+    case 'get_project_build_plan': {
+      const scope = getProjectScope();
+      const tables = listUserTables().map((t) => ({
+        name: t.name,
+        rows: t.rowCount,
+        columns: t.columns.map((c) => c.name),
+        description: t.description,
+      }));
+      return {
+        ok: true,
+        project: scope?.name ?? storeOf(ctx).scene.title ?? 'Untitled project',
+        brief: scope?.brief ?? '',
+        build_spec: scope?.buildSpec ?? null,
+        github: scope?.github ?? null,
+        tables,
+        result: scope?.buildSpec
+          ? `Build plan for "${scope.buildSpec.productName}": ${scope.buildSpec.modules.length} modules, ${scope.buildSpec.techStack.length} stack technologies${scope.github ? `, linked to GitHub repo ${scope.github.repo}` : ''}.`
+          : 'No structured build spec is attached yet; use the project brief, documentation chapters, and tables to understand what to build.',
+        diagram: stateOf(ctx),
+      };
+    }
+
+    case 'sync_github_repo': {
+      const scope = getProjectScope();
+      const repo = str(a.repo) ?? scope?.github?.repo;
+      ctx.studio?.openGithubSync?.(repo ? { repo } : undefined);
+      return {
+        ok: true,
+        repo: repo ?? null,
+        github: scope?.github ?? null,
+        result: repo
+          ? `Opened GitHub Repository Sync for "${repo}". Confirm the repository details in the dialog to auto-create (if new) and sync README, AGENT_PROMPT, Build Spec, docs, SQL queries, deck outline, CSV datasets & Terraform scaffold.`
+          : 'Opened GitHub Repository Sync. Enter a new repository name or existing GitHub URL in the dialog to create and sync the full project.',
+        diagram: stateOf(ctx),
+      };
     }
 
     default:

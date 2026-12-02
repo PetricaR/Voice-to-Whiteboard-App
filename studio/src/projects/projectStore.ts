@@ -22,6 +22,44 @@ export interface ProjectSources {
   defaultSource: string;
 }
 
+export interface ProjectBuildModule {
+  name: string;
+  purpose: string;
+  tech?: string[];
+  deliverables?: string[];
+}
+
+/**
+ * Structured understanding of WHAT this project is building (extracted from a
+ * Deep Research Markdown report or authored directly). Passed to Gemini Live
+ * and compiled into the synced GitHub repository's README, AGENT_PROMPT & spec.
+ */
+export interface ProjectBuildSpec {
+  productName: string;
+  objective: string;
+  targetUsers?: string;
+  architectureSummary?: string;
+  modules: ProjectBuildModule[];
+  techStack: string[];
+  dataModels?: string[];
+  milestones?: string[];
+  guardrails?: string[];
+  suggestedRepoName?: string;
+  sourceFileName?: string;
+}
+
+export interface ProjectGithubLink {
+  /** Normalized "owner/repo", e.g. "PetricaR/stage-proof". */
+  repo: string;
+  /** Full HTTPS GitHub URL, e.g. "https://github.com/PetricaR/stage-proof". */
+  url: string;
+  /** Synced branch, default "main". */
+  branch: string;
+  visibility?: 'private' | 'public';
+  lastCommitSha?: string;
+  lastSyncedAt?: number;
+}
+
 export interface ProjectMeta {
   id: string;
   name: string;
@@ -33,6 +71,10 @@ export interface ProjectMeta {
   /** Pages when it was last saved, for the project list. */
   pageCount: number;
   sources: ProjectSources;
+  /** Structured build specification extracted from research so Gemini knows what to build. */
+  buildSpec?: ProjectBuildSpec;
+  /** Connected GitHub repository synced with this project. */
+  github?: ProjectGithubLink;
 }
 
 export interface StoredTable {
@@ -54,9 +96,13 @@ export interface NewProject {
   sources?: Partial<ProjectSources>;
   workspace?: SavedWorkspace | null;
   tables?: NewTable[];
+  buildSpec?: ProjectBuildSpec;
+  github?: ProjectGithubLink;
 }
 
-export type ProjectPatch = Partial<Pick<ProjectMeta, 'name' | 'brief' | 'sources' | 'lastOpenedAt'>>;
+export type ProjectPatch = Partial<
+  Pick<ProjectMeta, 'name' | 'brief' | 'sources' | 'lastOpenedAt' | 'buildSpec' | 'github'>
+>;
 
 export interface ProjectStore {
   /** All projects, the most recently opened first. */
@@ -194,6 +240,8 @@ class IdbProjectStore implements ProjectStore {
       lastOpenedAt: now,
       pageCount: pageCountOf(input.workspace),
       sources: defaultSources(input.sources),
+      ...(input.buildSpec ? { buildSpec: input.buildSpec } : {}),
+      ...(input.github ? { github: input.github } : {}),
     };
     const tx = this.db.transaction([PROJECTS, WORKSPACES, TABLES], 'readwrite');
     const done = completion(tx);
@@ -219,8 +267,24 @@ class IdbProjectStore implements ProjectStore {
     if (patch.name !== undefined) next.name = cleanName(patch.name);
     if (patch.brief !== undefined) next.brief = cleanBrief(patch.brief);
     if (patch.sources !== undefined) next.sources = defaultSources(patch.sources);
+    if (patch.buildSpec !== undefined) {
+      if (patch.buildSpec == null) delete next.buildSpec;
+      else next.buildSpec = patch.buildSpec;
+    }
+    if (patch.github !== undefined) {
+      if (patch.github == null) delete next.github;
+      else next.github = patch.github;
+    }
     if (patch.lastOpenedAt !== undefined) next.lastOpenedAt = patch.lastOpenedAt;
-    if (patch.name !== undefined || patch.brief !== undefined || patch.sources !== undefined) next.updatedAt = Date.now();
+    if (
+      patch.name !== undefined ||
+      patch.brief !== undefined ||
+      patch.sources !== undefined ||
+      patch.buildSpec !== undefined ||
+      patch.github !== undefined
+    ) {
+      next.updatedAt = Date.now();
+    }
     projects.put(next);
     await done;
     return next;
@@ -245,6 +309,7 @@ class IdbProjectStore implements ProjectStore {
       sources: meta.sources,
       workspace,
       tables: tables.map(({ projectId: _drop, ...t }) => t),
+      ...(meta.buildSpec ? { buildSpec: meta.buildSpec } : {}),
     });
   }
 

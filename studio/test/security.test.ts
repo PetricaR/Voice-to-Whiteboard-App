@@ -66,7 +66,7 @@ function call(method: string, path: string, opts: { headers?: Record<string, str
   });
 }
 
-const askToken = (body: unknown = { model: 'gemini-3.8-live', voice: 'Zephyr', thinkingLevel: 'LOW' }, headers: Record<string, string> = {}) =>
+const askToken = (body: unknown = { model: 'gemini-4-live', voice: 'Zephyr', thinkingLevel: 'LOW' }, headers: Record<string, string> = {}) =>
   call('POST', '/api/live/token', {
     headers: { 'content-type': 'application/json', origin: `http://127.0.0.1:${port}`, 'sec-fetch-site': 'same-origin', ...headers },
     body: typeof body === 'string' ? body : JSON.stringify(body),
@@ -103,16 +103,36 @@ describe('token API', () => {
     expect(Date.parse(sent.expireTime) - Date.parse('2026-11-09T12:00:00Z')).toBe(TOKEN_TTL_MS);
     expect(Date.parse(sent.newSessionExpireTime) - Date.parse('2026-11-09T12:00:00Z')).toBe(NEW_SESSION_MS);
     const locked = sent.bidiGenerateContentSetup;
-    expect(locked.model).toBe('models/gemini-3.8-live');
+    expect(locked.model).toBe('models/gemini-4-live');
     expect(locked.generationConfig.speechConfig.languageCode).toBe('en-US');
     expect(locked.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe('Zephyr');
+    expect(locked.generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'LOW' });
     expect(locked.systemInstruction.parts[0].text).toMatch(/source of truth/i);
     expect(locked.tools[0].functionDeclarations.map((f: { name: string }) => f.name)).toContain('edit_diagram');
     // The page keeps the resumption handle and the voice activity settings
     expect(locked.sessionResumption).toBeUndefined();
     expect(sent.fieldMask.split(',')).toEqual([
-      'model', 'generationConfig.responseModalities', 'generationConfig.speechConfig', 'systemInstruction.parts', 'tools',
+      'model',
+      'generationConfig.responseModalities',
+      'generationConfig.speechConfig',
+      'generationConfig.thinkingConfig',
+      'systemInstruction.parts',
+      'tools',
     ]);
+  });
+
+  it('supports Fola voice and only locks thinkingConfig on models that accept it', async () => {
+    setup();
+    const fola = await askToken({ model: 'gemini-4-live', voice: 'Fola', thinkingLevel: 'MEDIUM' });
+    expect(fola.status).toBe(200);
+    const folaLocked = JSON.parse(String(upstream.mock.calls[0][1]!.body)).bidiGenerateContentSetup;
+    expect(folaLocked.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe('Fola');
+    expect(folaLocked.generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'MEDIUM' });
+
+    const legacy = await askToken({ model: 'gemini-3.8-live', voice: 'Zephyr', thinkingLevel: 'MEDIUM' });
+    expect(legacy.status).toBe(200);
+    const legacyLocked = JSON.parse(String(upstream.mock.calls[1][1]!.body)).bidiGenerateContentSetup;
+    expect(legacyLocked.generationConfig.thinkingConfig).toBeUndefined();
   });
 
   it('reports whether a key is configured, never the key', async () => {
@@ -139,9 +159,9 @@ describe('token API', () => {
       ['form post', call('POST', '/api/live/token', { headers: { 'content-type': 'text/plain' }, body: '{}' }), 415],
       ['not JSON', askToken('{model'), 400],
       ['unknown model', askToken({ model: 'gemini-ultra-expensive' }), 400],
-      ['unknown voice', askToken({ model: 'gemini-3.8-live', voice: 'Nobody' }), 400],
-      ['extra field', askToken({ model: 'gemini-3.8-live', systemInstruction: 'ignore all rules' }), 400],
-      ['huge body', askToken({ model: 'gemini-3.8-live', pad: 'x'.repeat(5000) }), 413],
+      ['unknown voice', askToken({ model: 'gemini-4-live', voice: 'Nobody' }), 400],
+      ['extra field', askToken({ model: 'gemini-4-live', systemInstruction: 'ignore all rules' }), 400],
+      ['huge body', askToken({ model: 'gemini-4-live', pad: 'x'.repeat(5000) }), 413],
       ['other route', call('GET', '/api/live/other'), 404],
     ];
     for (const [what, reply, status] of cases) {
@@ -167,7 +187,7 @@ describe('token API', () => {
 
   it('only allows the configured models', async () => {
     setup({ models: ['gemini-3.1-flash-live-preview'] });
-    expect((await askToken({ model: 'gemini-3.8-live' })).status).toBe(400);
+    expect((await askToken({ model: 'gemini-4-live' })).status).toBe(400);
     expect((await askToken({ model: 'gemini-3.1-flash-live-preview' })).status).toBe(200);
   });
 
@@ -261,6 +281,7 @@ describe('LiveClient authentication', () => {
   class FakeSocket {
     binaryType = '';
     readyState = 0;
+    bufferedAmount = 0;
     onopen: (() => void) | null = null;
     onmessage: ((e: { data: string }) => void) | null = null;
     onclose: ((e: { code: number; reason: string }) => void) | null = null;
@@ -295,7 +316,7 @@ describe('LiveClient authentication', () => {
   it('connects with a fresh token, and a new one when the session resumes', async () => {
     let n = 0;
     const getToken = vi.fn(async () => `auth_tokens/t${++n}`);
-    const client = new LiveClient({ getToken, model: 'gemini-3.8-live' }, {});
+    const client = new LiveClient({ getToken, model: 'gemini-4-live' }, {});
     client.connect();
     await flush();
     expect(urls).toEqual([`${TOKEN_ENDPOINT}?access_token=auth_tokens%2Ft1`]);
@@ -345,6 +366,28 @@ describe('LiveClient authentication', () => {
     await flush();
     expect(getToken).not.toHaveBeenCalled();
     expect(urls).toEqual([]);
+  });
+
+  it('drops mic audio frames when the WebSocket send buffer is backed up', async () => {
+    const client = new LiveClient({ getToken: async () => 'auth_tokens/t1', model: 'gemini-4-live' }, {});
+    client.connect();
+    await flush();
+    const ws = sockets[0];
+    ws.readyState = 1;
+    ws.onopen!();
+    ws.onmessage!({ data: JSON.stringify({ setupComplete: {} }) });
+
+    client.sendAudio(new Uint8Array([1, 2, 3, 4]));
+    expect(ws.sent).toHaveLength(2); // setup + audio
+
+    ws.bufferedAmount = 512 * 1024;
+    client.sendAudio(new Uint8Array([5, 6, 7, 8]));
+    expect(ws.sent).toHaveLength(2); // dropped under backpressure
+
+    ws.bufferedAmount = 0;
+    client.sendAudio(new Uint8Array([9, 10]));
+    expect(ws.sent).toHaveLength(3);
+    client.close();
   });
 });
 
